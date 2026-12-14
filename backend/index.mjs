@@ -1,8 +1,17 @@
 import { readFile, writeFile, rename, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
-import { DEFAULTS, EVENTS, preferences, quietNow, validSetting } from '../shared/options.mjs';
+import {
+  DEFAULTS,
+  EVENTS,
+  SAMPLE_RATE,
+  changed,
+  preferences,
+  quietNow,
+  validSetting,
+} from '../shared/options.mjs';
 import { Cursor, Views, eligible, prioritize } from './events.mjs';
 import { decodeClip, renderWav } from './audio.mjs';
+import { Recent, entry } from './recent.mjs';
 import { windowsPlayer } from './windows.mjs';
 
 export const activate = (ctx) => start(ctx, windowsPlayer());
@@ -10,6 +19,7 @@ export const activate = (ctx) => start(ctx, windowsPlayer());
 export async function start(ctx, player, interval = 650) {
   const cursor = new Cursor(),
     views = new Views();
+  let recent = new Recent(ctx.windows);
   const file = join(ctx.dataDir, 'custom.pcm');
   let clip = null,
     damaged = false;
@@ -24,21 +34,25 @@ export async function start(ctx, player, interval = 650) {
     timer,
     mergeTimer,
     stopped = false,
-    busy = false,
-    cancelled = false,
+    active,
+    replacement,
+    audioError = false,
     changes = Promise.resolve();
   let connection = ctx.activity?.read ? 'starting' : 'unavailable';
   let last = null,
     pending = [],
     lastRead = 0,
     errors = 0;
-  const status = () => ({
+  const status = (input) => ({
     prefs,
     version,
     supported: player.supported,
     connection,
     quiet: quietNow(prefs, new Date()),
     custom: clip !== null,
+    clipSeconds: clip ? clip.length / (2 * SAMPLE_RATE) : 0,
+    audioError,
+    recent: recent.list(!prefs.hideTitles && input?.includeTitles === true),
     damaged,
     watching: [...views.clients.values()].some((view) => Date.now() - view.at < 90000 && view.tree),
     last,
@@ -48,33 +62,45 @@ export async function start(ctx, player, interval = 650) {
     changes = operation.catch(() => {});
     return operation;
   }
-  async function play(kind, manual) {
-    if (stopped || busy || !player.supported || !prefs.volume || prefs[kind] === 'off') return false;
-    busy = true;
-    cancelled = false;
+  function cancelActive() {
+    if (!active || active.cancelled) return;
+    active.cancelled = true;
+    player.stop();
+  }
+  async function play(kind, preview, batch) {
+    const job = { preview, cancelled: false };
+    active = job;
+    const history = recent;
+    const at = Date.now();
     let ok = false;
     try {
-      const tone = prefs[kind] === 'custom' && clip ? 'custom' : kind;
+      const tone = kind === 'custom' || (prefs[kind] === 'custom' && clip) ? 'custom' : kind;
       ok = await player.play(renderWav(tone, prefs.volume, clip, prefs.style));
     } catch {
       ok = false;
     } finally {
-      busy = false;
-      if (!stopped) {
-        if (!cancelled) last = { kind, manual, at: Date.now(), ok };
-        pump();
+      active = undefined;
+      if (!stopped && !job.cancelled) {
+        last = { kind, manual: !!preview, at, ok };
+        if (!preview && history === recent) {
+          audioError = !ok;
+          if (ok) recent.remember(batch, at);
+        }
       }
+      pump();
     }
-    return cancelled ? null : ok;
+    return job.cancelled ? 'paused' : ok ? 'played' : 'failed';
   }
   function pump() {
-    if (stopped || busy || mergeTimer || !pending.length) return;
+    if (stopped || active || mergeTimer || !pending.length) return;
     const now = new Date(),
       current = views.state(now.getTime());
-    pending = pending.filter((n) => now.getTime() - n.at < 15000 && eligible(n, prefs, current, now));
+    pending = pending.filter(
+      (n) => now.getTime() - n.at < 15000 && eligible(n, prefs, current, now),
+    );
     if (!pending.length) return;
-    const next = prefs.merge ? prioritize(pending.splice(0)) : pending.shift();
-    void play(next.kind, false);
+    const batch = pending.splice(0, prefs.merge ? pending.length : 1);
+    void play(prioritize(batch).kind, null, batch);
   }
   function clearQueue() {
     clearTimeout(mergeTimer);
@@ -87,6 +113,7 @@ export async function start(ctx, player, interval = 650) {
       if (stopped) return;
       const now = new Date();
       if (cursor.epoch !== snapshot?.epoch || (lastRead && now.getTime() - lastRead > 30000)) {
+        if (cursor.epoch !== snapshot?.epoch) recent = new Recent(ctx.windows);
         clearQueue();
         cursor.epoch = '';
       }
@@ -96,12 +123,21 @@ export async function start(ctx, player, interval = 650) {
       lastRead = now.getTime();
       if (!added.length) return;
       const view = views.state(lastRead);
+      const sessions = new Map();
+      if (Array.isArray(snapshot.sessions)) {
+        for (const session of snapshot.sessions) {
+          if (session?.threadId) sessions.set(session.threadId, session);
+          if (session?.parentThreadId && session.parentThreadId !== session.threadId)
+            view.children.add(session.threadId);
+        }
+      }
       for (const item of added) {
         if (eligible(item, prefs, view, now))
-          pending.push({ kind: item.kind, threadId: item.threadId, at: lastRead });
+          pending.push(entry(item, sessions.get(item.threadId), lastRead));
       }
       pending = pending.slice(-128);
-      if (pending.length && prefs.merge && !mergeTimer && !busy) {
+      if (pending.length && active?.preview) cancelActive();
+      if (pending.length && prefs.merge && !mergeTimer && (!active || active.preview)) {
         mergeTimer = setTimeout(() => {
           mergeTimer = undefined;
           pump();
@@ -124,12 +160,13 @@ export async function start(ctx, player, interval = 650) {
     version++;
     if (!prefs.enabled || !prefs.volume || quietNow(prefs, new Date())) {
       clearQueue();
-      cancelled = busy;
-      player.stop();
+      replacement = undefined;
+      cancelActive();
     }
     return status();
   }
   ctx.handle('status', status);
+  ctx.handle('openRecent', (input) => recent.open(input?.key));
   ctx.handle('view', (input) => views.update(input));
   ctx.handle('change', (patch) =>
     serial(async () => {
@@ -142,21 +179,46 @@ export async function start(ctx, player, interval = 650) {
         )
       )
         throw new Error('Invalid preference');
-      const next = { ...prefs, ...patch };
+      const next = changed(prefs, patch);
       if (next.from === next.until) throw new Error('Time range must not be empty');
       return save(next);
     }),
   );
   ctx.handle('reset', () => serial(() => save({ ...DEFAULTS })));
+  const owns = (input, preview) =>
+    typeof input?.client === 'string' &&
+    /^[\w-]{1,80}$/.test(input.client) &&
+    input.client === preview?.client;
+  ctx.handle('stopPreview', (input) => {
+    if (owns(input, replacement) && input.request === replacement.request) {
+      replacement = undefined;
+      return true;
+    }
+    if (!owns(input, active?.preview) || input.request !== active.preview.request) return false;
+    cancelActive();
+    return true;
+  });
   ctx.handle('preview', async (input) => {
     const kind = input?.kind;
-    if (!EVENTS.includes(kind)) return 'invalid';
+    if (!EVENTS.includes(kind) && kind !== 'custom') return 'invalid';
     await changes;
-    if (busy || pending.length) return 'busy';
     if (!player.supported) return 'unsupported';
+    if (active) {
+      // Only this page's preview may be interrupted. Wait for the audio process to exit.
+      if (pending.length || !owns(input, active.preview)) return 'busy';
+      replacement = input;
+      const done = active.done;
+      cancelActive();
+      await done;
+      if (replacement !== input) return 'paused';
+      replacement = undefined;
+    }
+    if (stopped || pending.length || active) return 'busy';
+    if (kind === 'custom' && !clip) return 'missing';
     if (prefs[kind] === 'off' || !prefs.volume) return 'silent';
-    const result = await play(kind, true);
-    return result === null ? 'paused' : result ? 'played' : 'failed';
+    const done = play(kind, input);
+    if (active) active.done = done;
+    return done;
   });
   ctx.handle('importClip', (input) =>
     serial(async () => {
@@ -173,7 +235,7 @@ export async function start(ctx, player, interval = 650) {
   );
   ctx.handle('removeClip', () =>
     serial(async () => {
-      const next = { ...prefs };
+      const next = { ...prefs, customWhenOff: [] };
       for (const kind of EVENTS) if (next[kind] === 'custom') next[kind] = DEFAULTS[kind];
       await save(next);
       try {
@@ -192,7 +254,9 @@ export async function start(ctx, player, interval = 650) {
     stopped = true;
     clearTimeout(timer);
     clearQueue();
-    player.stop();
+    replacement = undefined;
+    if (active) cancelActive();
+    else player.stop();
     await changes;
   };
 }

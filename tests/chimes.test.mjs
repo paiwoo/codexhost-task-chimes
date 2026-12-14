@@ -325,3 +325,22 @@ test('private clip persistence, preview, reset, removal and rejected preference 
   assert.deepEqual(h.call('status').prefs, DEFAULTS);
   assert.deepEqual(await readdir(h.dataDir), []);
 });
+
+
+test('muted custom event returns to its own clip after restart, removal clears its remembered choice',async(t)=>{
+  const h=await setup(t);
+  const pcm=convertWav(data(renderWav('question',30)));
+  const {clipSeconds}=await h.call('importClip',{pcm});
+  assert.equal(clipSeconds,decodeClip(pcm).length/44100);
+  assert.equal(await h.call('preview',{kind:'custom'}),'played');
+  await h.call('change',{completed:'custom'});
+  await h.call('change',{completed:'off'});
+  await h.restart();
+  assert.deepEqual(h.call('status').prefs.customWhenOff,['completed']);
+  assert.equal(await h.call('preview',{kind:'completed'}),'silent');
+  const {prefs}=await h.call('removeClip');
+  assert.deepEqual(prefs.customWhenOff,[]);
+  assert.equal(prefs.completed,'off');
+  assert.equal(await h.call('preview',{kind:'custom'}),'missing');
+  await assert.rejects(h.call('change',{customWhenOff:['completed']}));
+});

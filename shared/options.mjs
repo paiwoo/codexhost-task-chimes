@@ -10,6 +10,8 @@ export const DEFAULTS = Object.freeze({
   mode: 'smart',
   merge: true,
   muteFocused: false,
+  hideTitles: false,
+  customWhenOff: Object.freeze([]),
   quiet: false,
   from: '23:00',
   until: '08:00',
@@ -21,6 +23,7 @@ export const DEFAULTS = Object.freeze({
 
 export function validSetting(key, value) {
   if (!Object.hasOwn(DEFAULTS, key)) return false;
+  if (key === 'customWhenOff') return false; // Derived when muting an event.
   if (EVENTS.includes(key)) return SOUNDS.includes(value);
   if (key === 'style') return STYLES.includes(value);
   if (key === 'volume') return Number.isInteger(value) && value >= 0 && value <= 100;
@@ -36,6 +39,12 @@ export function preferences(raw = {}) {
   for (const key of Object.keys(DEFAULTS)) {
     if (validSetting(key, raw?.[key])) result[key] = raw[key];
   }
+  result.customWhenOff = EVENTS.filter(
+    (kind) =>
+      result[kind] === 'off' &&
+      Array.isArray(raw?.customWhenOff) &&
+      raw.customWhenOff.includes(kind),
+  );
   if (result.from === result.until) result.quiet = false;
   return result;
 }
@@ -46,4 +55,18 @@ export function quietNow(prefs, now) {
   return prefs.from < prefs.until
     ? clock >= prefs.from && clock < prefs.until
     : clock >= prefs.from || clock < prefs.until;
+}
+
+// Keep the v0.2.0 Off representation so older clients still respect muted events.
+export function sourceFor(prefs, kind) {
+  if (prefs[kind] !== 'off') return prefs[kind];
+  return prefs.customWhenOff.includes(kind) ? 'custom' : 'builtin';
+}
+
+export function changed(prefs, patch) {
+  const next = { ...prefs, ...patch };
+  next.customWhenOff = EVENTS.filter(
+    (kind) => next[kind] === 'off' && sourceFor(prefs, kind) === 'custom',
+  );
+  return next;
 }

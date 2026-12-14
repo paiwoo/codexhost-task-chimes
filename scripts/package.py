@@ -7,11 +7,11 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-DIST = ROOT / 'dist'
 manifest = json.loads((ROOT / 'manifest.json').read_text('utf-8'))
 version = manifest['version']
 assert version == json.loads((ROOT / 'package.json').read_text('utf-8'))['version']
 assert re.fullmatch(r'\d+\.\d+\.\d+', version) and manifest['id'] == 'task-chimes'
+DIST = ROOT / 'dist' / version
 assets = [manifest['icon'], *manifest.get('screenshots', [])]
 locked = json.loads((ROOT / 'tests' / 'sounds.json').read_text('utf-8'))
 tones = [f'{style}/{event}' for style in ('clear', 'soft')
@@ -25,9 +25,9 @@ for tone in tones:
     assert hashlib.sha256(samples).hexdigest() == locked[tone]['pcm'], tone
 files = ['manifest.json', 'README.md', 'LICENSE', 'backend/index.mjs', 'backend/audio.mjs',
          'backend/events.mjs', 'backend/recent.mjs', 'backend/windows.mjs', 'shared/options.mjs', 'web/index.mjs',
-         'desktop/index.js', 'page/index.mjs', 'page/labels.mjs', 'page/wav.mjs', 'page/style.css',
+         'desktop/index.js', 'page/index.mjs', 'page/recent.mjs', 'page/labels.mjs', 'page/wav.mjs', 'page/style.css',
          'backend/sounds.json', *assets]
-DIST.mkdir(exist_ok=True)
+DIST.mkdir(parents=True, exist_ok=True)
 archive = DIST / f'task-chimes-{version}.zip'
 exemptions = []
 for name in files:

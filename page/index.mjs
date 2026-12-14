@@ -1,22 +1,32 @@
-import { EVENTS, SOUNDS, STYLES } from '../shared/options.mjs';
+import { EVENTS, STYLES, changed, sourceFor } from '../shared/options.mjs';
+import { recentCard } from './recent.mjs';
 import { text } from './labels.mjs';
 import { convertWav } from './wav.mjs';
 
 const paths = {
-  wave: 'M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4',
+  stop: 'M6 6h12v12H6Z',
   completed: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM8 12l3 3 5-6',
   failed: 'M12 8v5m0 3.5v.1M10.25 4a2 2 0 0 1 3.5 0l8 14a2 2 0 0 1-1.75 3H4a2 2 0 0 1-1.75-3Z',
   approval: 'M12 2 4 5v6c0 5 4 9 8 11 4-2 8-6 8-11V5ZM9 11l2 2 4-4',
   question:
     'M21 11a8 8 0 0 1-8 8H9l-5 3 .8-5A8 8 0 0 1 11 3h2a8 8 0 0 1 8 8ZM9.8 9a2.3 2.3 0 1 1 3.7 1.7Q12 11.5 12 12.5m0 2.5v.1',
-  play: 'M8 5v14l11-7Z',
-  volume: 'M11 4 5.5 9H2.8v6h2.7l5.5 5ZM15 9a4.5 4.5 0 0 1 0 6m3-9a8 8 0 0 1 0 12',
-  upload: 'M12 15V3M7 8l5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4',
+  play: 'M7 5.7q0-1.8 1.6-.8l10 6.2q1.6.9 0 1.8l-10 6.2Q7 20.1 7 18.3Z',
 };
 const icon = (key) =>
-  `<svg aria-hidden="true" viewBox="0 0 24 24" fill="${key === 'play' ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="${key === 'wave' ? 2.7 : 1.8}" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[key]}"/></svg>`;
+  `<svg aria-hidden="true" viewBox="0 0 24 24" fill="${key === 'play' || key === 'stop' ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="${key === 'play' ? 0 : 1.8}" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[key]}"/></svg>`;
 
 export function mount(root, api) {
+  const local =
+    api.hostTarget === 'desktop' ||
+    ['localhost', 'tauri.localhost', '127.0.0.1', '[::1]'].includes(
+      root.ownerDocument?.location?.hostname,
+    );
+  const client = `tc-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  let sequence = 0,
+    recent,
+    scheme = api.colorScheme,
+    anyFailed = false,
+    opening = false;
   let locale = api.locale,
     state,
     ended = false,
@@ -34,13 +44,19 @@ export function mount(root, api) {
   const each = (sel, fn) => root.querySelectorAll(sel).forEach(fn);
   const control = (key) => $(`[data-pref="${key}"]`);
   const toggle = (key) =>
-    `<input class="tc-toggle" type="checkbox" role="switch" data-pref="${key}" aria-label="${t(key === 'enabled' ? 'on' : key)}">`;
+    `<span class="tc-hit"><input class="tc-toggle" type="checkbox" role="switch" data-pref="${key}" aria-label="${t(key === 'enabled' ? 'on' : key)}"></span>`;
   const row = (key, hint) =>
     `<label class="tc-row"><span><b>${t(key)}</b><small>${t(hint)}</small></span>${toggle(key)}</label>`;
+  const player = (key) =>
+    `<button type="button" class="tc-test" data-play="${key}" aria-label="${t('test')} · ${t(key)}">${icon('play')}${icon('stop')}</button>`;
+  const options = (name, keys) =>
+    `<div class="tc-options" role="group" aria-label="${t(name)}">${keys.map((key) => `<button type="button" data-${name}="${key}">${t(key)}</button>`).join('')}</div>`;
   function message(key, error = false) {
     if (ended || !$('.tc-message')) return;
-    clearTimeout(messageTimer);
     const area = $('.tc-message');
+    if (!error && (confirmation || (area.textContent && area.classList.contains('tc-warn'))))
+      return;
+    clearTimeout(messageTimer);
     area.textContent = t(key);
     area.classList.toggle('tc-warn', error);
     messageTimer = setTimeout(
@@ -50,58 +66,81 @@ export function mount(root, api) {
       error ? 6000 : 2000,
     );
   }
-  function ask(key, yes) {
-    confirmation = yes;
+  function ask(key, yes, origin) {
+    confirmation = { yes, origin };
+    $('.tc-message').hidden = true;
     $('.tc-confirm span').textContent = t(key);
     $('.tc-confirm').hidden = false;
     $('[data-action="cancel"]').focus();
   }
-  function closeAsk() {
+  function closeAsk(confirmed = false) {
+    if (!confirmation) return;
+    const { origin, yes } = confirmation;
     confirmation = undefined;
-    const panel = $('.tc-confirm');
-    if (panel) panel.hidden = true;
+    $('.tc-confirm').hidden = true;
+    $('.tc-message').hidden = false;
+    const target =
+      confirmed && origin.dataset.action === 'remove' ? $('[data-action="pick"]') : origin;
+    target?.focus();
+    if (confirmed) yes();
   }
   function build() {
     if (ended) return;
     confirmation = undefined;
-    root.innerHTML = `<div class="tc" data-scheme="${api.colorScheme === 'dark' ? 'dark' : 'light'}">
-      <header><span class="tc-logo">${icon('wave')}</span><h1>${t('title')}</h1><span class="tc-badge" role="status"></span>${toggle('enabled')}</header>
-      <div class="tc-sub">${t('host')}</div>
+    deferred = undefined;
+    const expanded = Array.from(root.querySelectorAll('details[open]')).map((el) => el.className);
+    root.innerHTML = `<div class="tc" data-scheme="${scheme === 'dark' ? 'dark' : 'light'}">
+      <div class="tc-panel">
+      <header><img class="tc-logo" width="38" height="38" alt=""><div class="tc-brand"><h1>${t('title')}</h1><small>${t('host')}</small></div>
+        <span class="tc-badge" role="status"></span><label class="tc-master" title="${t('on')}">${toggle('enabled')}</label></header>
       <div class="tc-alert" role="alert" hidden></div>
-      <section class="tc-box tc-level"><label>${icon('volume')}<b>${t('volume')}</b>
+      <section class="tc-recent" tabindex="-1" aria-label="${t('recent')}" hidden>
+        <div class="tc-headline" aria-live="polite"></div>
+        <details class="tc-batches"><summary></summary><div class="tc-history"></div></details>
+      </section>
+      <div class="tc-level"><label><b>${t('volume')}</b>
         <input type="range" data-pref="volume" min="0" max="100" step="1" aria-label="${t('volume')}"><output></output>
-      </label>
-        <div class="tc-row tc-style"><b>${t('style')}</b>
-          <div class="tc-options" role="group" aria-label="${t('style')}">${STYLES.map((style) => `<button type="button" data-style="${style}">${t(style)}</button>`).join('')}</div>
+      </label></div>
+      <div class="tc-row tc-style"><b>${t('style')}</b>${options('style', STYLES)}</div>
+      <h2>${t('events')}</h2>
+      ${EVENTS.map(
+        (key) => `<div class="tc-row tc-event" data-event="${key}">
+        <label class="tc-event-name" for="${client}-${key}">${icon(key)}<b>${t(key)}</b></label>
+        <select hidden aria-label="${t(key)} · ${t('source')}" data-source="${key}"><option value="builtin"></option><option value="custom">${t('custom')}</option></select>
+        ${player(key)}
+        <label class="tc-hit"><input id="${client}-${key}" class="tc-toggle" type="checkbox" role="switch" data-alert="${key}" aria-label="${t(key)}"></label>
+      </div>`,
+      ).join('')}
+      <details class="tc-local"><summary>${t('local')}<small></small></summary>
+        <div class="tc-import"><small>${t('format')} ${t('transfer')}</small>
+          <input type="file" accept=".wav,audio/wav" aria-label="${t('pick')}" hidden>
+          <div class="tc-buttons">${player('custom')}<button type="button" data-action="pick"></button><button type="button" data-action="remove">${t('remove')}</button></div>
         </div>
-      </section>
-      <h2>${t('events')}</h2><section class="tc-box">
-        ${EVENTS.map(
-          (
-            key,
-          ) => `<div class="tc-row tc-event" data-event="${key}"><span class="tc-symbol">${icon(key)}</span>
-        <b>${t(key)}</b>
-        <button type="button" class="tc-test" data-play="${key}" title="${t('previewHint')}" aria-label="${t('test')} · ${t(key)}">${icon('play')}<span>${t('test')}</span></button>
-        <input class="tc-toggle" type="checkbox" role="switch" data-alert="${key}" aria-label="${t(key)}">
-        <select hidden aria-label="${t(key)}" data-pref="${key}">${SOUNDS.map((sound) => `<option value="${sound}">${t(sound)}</option>`).join('')}</select></div>`,
-        ).join('')}
-        <details><summary>${icon('upload')}${t('local')}<span class="tc-dot"></span></summary>
-          <div class="tc-import"><small>${t('format')} ${t('transfer')}</small>
-            <input type="file" accept=".wav,audio/wav" hidden>
-            <div class="tc-buttons"><button type="button" data-action="pick"></button><button type="button" data-action="remove">${t('remove')}</button></div>
-          </div>
-        </details>
-      </section>
-      <h2>${t('preferences')}</h2>
-      <section class="tc-box">
-        <div class="tc-row tc-mode"><b>${t('mode')}</b><div class="tc-options" role="group" aria-label="${t('mode')}">${['smart', 'all', 'complete'].map((key) => `<button type="button" data-mode="${key}">${t(key)}</button>`).join('')}</div><small></small></div>
+      </details>
+      <div class="tc-row tc-mode"><b>${t('mode')}</b>${options('mode', ['smart', 'all', 'complete'])}<small></small></div>
+      <details class="tc-other"><summary>${t('other')}<small>${t('otherHint')}</small></summary>
         ${row('merge', 'mergeHint')}${row('muteFocused', 'focusHint')}${row('quiet', 'quietHint')}
         <div class="tc-times" hidden><input type="time" aria-label="${t('from')}" data-pref="from"><span>${t('to')}</span><input type="time" aria-label="${t('until')}" data-pref="until"></div>
-      </section>
-      <footer><small class="tc-last"></small><button type="button" data-action="reset">${t('reset')}</button></footer>
-      <aside class="tc-confirm" hidden><span></span><button type="button" data-action="cancel">${t('cancel')}</button><button type="button" data-action="confirm">${t('confirm')}</button></aside>
+        ${local ? row('hideTitles', 'privacyHint') : `<small>${t('remoteHint')}</small>`}
+        <footer><small>${t('previewHint')}</small><button type="button" data-action="reset">${t('reset')}</button></footer>
+      </details>
+      </div>
+      <aside class="tc-confirm" role="group" hidden><span></span><button type="button" data-action="cancel">${t('cancel')}</button><button type="button" data-action="confirm">${t('confirm')}</button></aside>
       <div class="tc-message" aria-live="polite"></div>
     </div>`;
+    each('details', (el) => {
+      el.open = expanded.includes(el.className);
+    });
+    recent = recentCard($('.tc-recent'), t, locale || 'en', local);
+    const logo = $('.tc-logo');
+    Promise.resolve()
+      .then(() => api.assets.url('assets/icon.png'))
+      .then((url) => {
+        if (!ended) logo.src = url;
+      })
+      .catch(() => {
+        logo.hidden = true;
+      });
     update();
   }
   function volume(v) {
@@ -110,8 +149,10 @@ export function mount(root, api) {
   }
   function update() {
     if (!state || ended || !$('.tc-level')) return;
-    const { prefs: p, connection, supported, quiet, last, custom, damaged, watching } = state;
-    const none = EVENTS.every((k) => p[k] === 'off' || (p.mode === 'complete' && k !== 'completed'));
+    const { prefs: p, connection, supported, quiet, audioError, custom, damaged, watching } = state;
+    const none = EVENTS.every(
+      (k) => p[k] === 'off' || (p.mode === 'complete' && k !== 'completed'),
+    );
     const badge = !supported
       ? 'unsupported'
       : connection === 'unavailable'
@@ -128,32 +169,42 @@ export function mount(root, api) {
     const alert =
       damaged || (!custom && EVENTS.some((k) => p[k] === 'custom'))
         ? 'missing'
-        : last?.ok === false
+        : audioError
           ? 'audioError'
           : none
             ? 'noEvents'
             : '';
     $('.tc-alert').hidden = !alert;
     $('.tc-alert').textContent = t(alert);
+    recent(state.recent ?? [], !local || p.hideTitles);
     for (const key of EVENTS) {
-      const select = control(key),
-        sw = $(`[data-alert="${key}"]`),
-        button = $(`[data-play="${key}"]`);
-      const showSource = custom || p[key] === 'custom';
-      select.hidden = !showSource;
-      sw.hidden = showSource;
-      sw.checked = p[key] !== 'off';
+      const select = $(`[data-source="${key}"]`),
+        sw = $(`[data-alert="${key}"]`);
+      const source = sourceFor(p, key);
+      select.hidden = !custom && source !== 'custom';
       select.querySelector('[value="builtin"]').textContent = t(p.style);
       select.querySelector('[value="custom"]').disabled = !custom;
+      if (select.value !== source) select.value = source;
+      sw.checked = p[key] !== 'off';
       const inactive = p.mode === 'complete' && key !== 'completed';
-      select.disabled = inactive || !showSource;
-      sw.disabled = inactive || showSource;
-      $(`[data-event="${key}"]`).classList.toggle('tc-inactive', inactive);
-      button.disabled = inactive || !supported || !p.volume || p[key] === 'off' || !!preview;
-      button.classList.toggle('tc-playing', preview === key);
-      button.setAttribute('aria-busy', String(preview === key));
-      button.querySelector('span').textContent = t(preview === key ? 'playing' : 'test');
+      select.disabled = inactive || !sw.checked;
+      sw.disabled = inactive;
+      $(`[data-event="${key}"]`).classList.toggle('tc-inactive', inactive || !sw.checked);
     }
+    each('[data-play]', (button) => {
+      const key = button.dataset.play,
+        current = preview?.kind === key;
+      const inactive =
+        key === 'custom'
+          ? !custom
+          : p[key] === 'off' || (p.mode === 'complete' && key !== 'completed');
+      button.hidden = key === 'custom' && !custom;
+      button.disabled = !current && (inactive || !supported || !p.volume);
+      const hint = t(current ? 'stop' : 'test') + ' · ' + t(key);
+      button.classList.toggle('tc-playing', current);
+      button.setAttribute('aria-label', hint);
+      button.title = current ? hint : hint + ' — ' + t('previewHint');
+    });
     each('[data-pref]', (input) => {
       const key = input.dataset.pref;
       if (input.type === 'checkbox') input.checked = p[key];
@@ -162,26 +213,26 @@ export function mount(root, api) {
     if (!deferred) volume(p.volume);
     each('[data-style]', (button) => {
       button.setAttribute('aria-pressed', String(button.dataset.style === p.style));
-      button.disabled = !!preview;
     });
     each('[data-mode]', (button) =>
       button.setAttribute('aria-pressed', String(button.dataset.mode === p.mode)),
     );
-    $('.tc-mode small').textContent = t(p.mode === 'smart' && !watching ? 'noTree' : p.mode + 'Hint');
+    $('.tc-mode small').textContent = t(
+      p.mode === 'smart' && !watching ? 'noTree' : p.mode + 'Hint',
+    );
     $('.tc-times').hidden = !p.quiet;
-    $('.tc-dot').hidden = !custom;
+    $('.tc-local summary small').textContent = custom
+      ? t('seconds').replace('{n}', state.clipSeconds.toFixed(2))
+      : t('pick');
     $('[data-action="remove"]').hidden = !custom && !damaged;
     $('[data-action="pick"]').textContent = t(custom ? 'replace' : 'pick');
-    $('.tc-last').textContent = last?.ok
-      ? `${t('last')} · ${t(last.manual ? 'test' : last.kind)} · ${new Date(last.at).toLocaleTimeString(locale || 'en')}`
-      : t('previewHint');
   }
   function save(method, input, feedback = 'success') {
     if (ended) return;
     working++;
     ticket++;
     if (method === 'change') {
-      state = { ...state, prefs: { ...state.prefs, ...input } };
+      state = { ...state, prefs: changed(state.prefs, input) };
       update();
     }
     message('saving');
@@ -190,22 +241,25 @@ export function mount(root, api) {
       try {
         next = await call(method, input);
       } catch {
-        message('saveError', true);
+        anyFailed = true;
       }
       working--;
       if (ended || working) return;
       if (next) {
-        state = next;
+        // Save responses omit titles. Retain the existing card until the next status snapshot.
+        state = { ...next, recent: state.recent };
         update();
-        message(feedback);
-      } else await refresh();
+      }
+      message(anyFailed ? 'savingError' : feedback, anyFailed);
+      anyFailed = false;
+      await refresh();
     });
   }
   async function refresh() {
-    if (ended || working || preview || deferred) return;
+    if (ended || working || deferred) return;
     const id = ++ticket;
     try {
-      const result = await call('status');
+      const result = await call('status', { includeTitles: local });
       if (ended || id !== ticket || deferred) return;
       state = result;
       if (!$('.tc-level')) build();
@@ -219,46 +273,76 @@ export function mount(root, api) {
         root.innerHTML = `<div class="tc tc-empty" role="alert">${t('noConnection')} <button type="button" data-action="retry">${t('retry')}</button></div>`;
     }
   }
-  async function click(event) {
-    const btn = event.target.closest?.('button');
-    if (!btn || btn.disabled) return;
-    const { action, mode, play, style } = btn.dataset;
-    if (style) {
-      if (style !== state.prefs.style) save('change', { style });
-    } else if (mode) save('change', { mode });
-    else if (play && !preview) {
-      preview = play;
-      ticket++;
+  async function sample(kind) {
+    const current = preview;
+    if (current?.kind === kind) {
+      preview = undefined;
       update();
-      message('playing');
-      await edits;
-      if (ended) return;
       try {
-        const result = await call('preview', { kind: play });
-        message(result === 'failed' ? 'audioError' : result, result !== 'played');
+        if (current.sent) await call('stopPreview', { client, request: current.request });
+        if (!preview) message('stopped');
       } catch {
         message('audioError', true);
-      } finally {
-        preview = '';
+      }
+      return;
+    }
+    const job = { kind, request: ++sequence };
+    preview = job;
+    update();
+    await edits;
+    if (ended || preview !== job) return;
+    try {
+      job.sent = true;
+      const result = await call('preview', { client, kind, request: job.request });
+      if (preview !== job) return;
+      if (result === 'paused') message('stopped');
+      else message(result === 'failed' ? 'audioError' : result, result !== 'played');
+    } catch {
+      if (preview === job) message('audioError', true);
+    } finally {
+      if (preview === job) {
+        preview = undefined;
         update();
         void refresh();
       }
-    } else if (action === 'retry') void refresh();
-    else if (action === 'pick') $('input[type="file"]').click();
-    else if (action === 'remove') ask('confirmRemove', () => save('removeClip'));
-    else if (action === 'reset') ask('confirmReset', () => save('reset'));
-    else if (action === 'cancel') closeAsk();
-    else if (action === 'confirm') {
-      const fn = confirmation;
-      closeAsk();
-      fn?.();
     }
+  }
+  async function click(event) {
+    const btn = event.target.closest?.('button');
+    if (!btn || btn.disabled) return;
+    const { action, mode, play, style, open } = btn.dataset;
+    if (open && local && !opening) {
+      opening = true;
+      btn.setAttribute('aria-busy', 'true');
+      try {
+        if (!(await call('openRecent', { key: open }))) message('openFailed', true);
+      } catch {
+        message('openFailed', true);
+      } finally {
+        opening = false;
+        btn.removeAttribute('aria-busy');
+      }
+    } else if (style && style !== state.prefs.style) save('change', { style });
+    else if (mode && mode !== state.prefs.mode) save('change', { mode });
+    else if (play) void sample(play);
+    else if (action === 'retry') void refresh();
+    else if (action === 'pick') $('input[type="file"]').click();
+    else if (action === 'remove') ask('confirmRemove', () => save('removeClip'), btn);
+    else if (action === 'reset') ask('confirmReset', () => save('reset'), btn);
+    else if (action === 'cancel') closeAsk();
+    else if (action === 'confirm') closeAsk(true);
   }
   async function change(event) {
     const el = event.target,
       key = el.dataset.pref;
     if (el.dataset.alert) {
-      save('change', { [el.dataset.alert]: el.checked ? 'builtin' : 'off' });
+      const kind = el.dataset.alert;
+      const source = state.custom ? sourceFor(state.prefs, kind) : 'builtin';
+      save('change', { [kind]: el.checked ? source : 'off' });
+      return;
+    }
+    if (el.dataset.source) {
+      save('change', { [el.dataset.source]: el.value });
       return;
     }
     if (el.type === 'file') {
@@ -270,7 +354,7 @@ export function mount(root, api) {
         const pcm = convertWav(await file.arrayBuffer());
         if (ended) return;
         const apply = () => save('importClip', { pcm }, 'imported');
-        if (state.custom) ask('confirmReplace', apply);
+        if (state.custom) ask('confirmReplace', apply, $('[data-action="pick"]'));
         else apply();
       } catch {
         message('wavError', true);
@@ -288,7 +372,8 @@ export function mount(root, api) {
       return;
     }
     save('change', {
-      [key]: el.type === 'checkbox' ? el.checked : el.type === 'range' ? Number(el.value) : el.value,
+      [key]:
+        el.type === 'checkbox' ? el.checked : el.type === 'range' ? Number(el.value) : el.value,
     });
   }
   function input(event) {
@@ -309,13 +394,21 @@ export function mount(root, api) {
       closeAsk();
     }
   }
-  const listeners = { click, input, change, keydown, pointercancel: cancelDrag, focusout: cancelDrag };
+  const listeners = {
+    click,
+    input,
+    change,
+    keydown,
+    pointercancel: cancelDrag,
+    focusout: cancelDrag,
+  };
   for (const [type, fn] of Object.entries(listeners)) root.addEventListener(type, fn);
   const offLocale = api.onLocaleChange?.((next) => {
     locale = next;
     if (state) build();
   });
-  const offScheme = api.onColorSchemeChange?.((scheme) => {
+  const offScheme = api.onColorSchemeChange?.((next) => {
+    scheme = next;
     if ($('.tc')) $('.tc').dataset.scheme = scheme;
   });
   const offSettings = api.storage?.onChange?.(() => {
@@ -325,10 +418,16 @@ export function mount(root, api) {
   void refresh();
   timer = setInterval(() => {
     if (!root.ownerDocument?.hidden) void refresh();
-  }, 4000);
+  }, 2000);
   function dispose() {
     if (ended) return;
     ended = true;
+    if (preview?.sent) {
+      try {
+        Promise.resolve(call('stopPreview', { client, request: preview.request })).catch(() => {});
+      } catch {}
+    }
+    preview = undefined;
     clearTimeout(messageTimer);
     clearInterval(timer);
     for (const [type, fn] of Object.entries(listeners)) root.removeEventListener(type, fn);

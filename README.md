@@ -4,15 +4,21 @@
 
 ## 安装与试听
 
-1. 在运行 CodexHost 的 Windows 电脑上打开「插件」工作区，选择「导入」，选中 `task-chimes-0.2.0.zip`。无需解压。
+1. 在运行 CodexHost 的 Windows 电脑上打开「插件」工作区，选择「导入」，选中 `task-chimes-0.3.0.zip`。无需解压。
 2. 在「已安装」中找到「任务提示音」，确认已启用，点击「打开页面」。
-3. 先把音量调低，点击「任务完成」旁边的「试听」。如果你从另一台电脑或手机打开设置，声音仍从运行 CodexHost 的 Windows 主机播放。
+3. 先把音量调低，点「任务完成」右边的播放键，再点一次可以停止试听。如果你从另一台电脑或手机打开设置，声音仍从运行 CodexHost 的 Windows 主机播放。
 
 需要支持 `ctx.activity.read()` 的 CodexHost 版本。目标环境为 Windows 10 或 11，使用系统自带的 Windows PowerShell 5.1 和 .NET `System.Media.SoundPlayer`。插件不修改系统音量、通知开关或其他插件。请确保播放设备和应用混音器没有静音。
 
+## 刚才是哪条会话响了？
+
+打开「任务提示音」，顶部会显示最近一次成功播放的任务提醒。点「同批还有…」或「更早的提醒」可以展开最近 5 批记录。试听、播放失败、静音和被过滤的事件都不会写入这张卡片。没有记录时，卡片自动隐藏。
+
+本机设置页在会话 ID 与主机摘要匹配时显示标题，找不到标题时只显示事件和时间等可用信息。支持窗口跳转的主机会显示「查看会话」，点击后在运行 CodexHost 的独立桌面窗口里打开。需要共享屏幕时，展开「其他设置」并打开「隐藏会话标题」。远程页面默认隐藏标题和跳转按钮。
+
 ## 声音风格
 
-默认使用「清透」，音量 70%。戴耳机时可以试试「柔和」。切换风格时，所有使用内置声音的提醒一起切换。已关闭的提醒和自定义声音保持原样。切换风格不会自动播放，点每行的「试听」即可听到对应的声音。
+默认使用「清透」，音量 70%。戴耳机时可以试试「柔和」。切换风格时，所有使用内置声音的提醒一起切换。已关闭的提醒和自定义声音保持原样。切换风格不会自动播放，点每行的播放键即可试听。试听中收到任务提醒时，优先播放任务提醒。
 
 | 事件 | 听到的提示 |
 | --- | --- |
@@ -38,15 +44,13 @@
 
 宠物和声音读取同一个活动来源，各自决定是否提醒。两者可能有时间差。隐藏宠物或关闭卡片不会关闭声音。退出 Host 后台或停用插件会停止监听。
 
-<img src="assets/task-chimes-light.png" width="560" alt="任务提示音的中文设置页"> <img src="assets/task-chimes-dark.png" width="236" alt="Task Chimes settings in dark mode">
-
 ## 自定义音效
 
-展开「自定义声音」并导入单声道或双声道 PCM WAV，时长 0.05 到 3 秒，最大 4 MB，支持 8、16、24、32 位整数采样和 8 到 96 kHz 采样率。导入后，每行的开关会变为下拉菜单。选择当前风格、自定义或关闭即可。四类提醒共用一段自定义音频，替换会影响所有选用它的提醒。移除音频后，这些提醒改用当前风格。「恢复默认设置」会切回清透，保留已导入的音频。
+展开「自定义声音」并导入单声道或双声道 PCM WAV，时长 0.05 到 3 秒，最大 4 MB，支持 8、16、24、32 位整数采样和 8 到 96 kHz 采样率。导入后可以先试听，再从事件名旁的菜单选择内置风格或「自定义」。右侧开关只管开关提醒，重新打开时沿用原来的音源。四类提醒共用一段自定义音频，替换会影响所有选用它的提醒。移除音频后，这些提醒改用当前风格。「恢复默认设置」会切回清透，保留已导入的音频。
 
 ## 数据与权限
 
-插件只使用 CodexHost 的公开扩展接口。活动摘要可能包含会话名和项目信息，插件只用通知类型、编号与会话 ID 做判断。可选的前端入口传递子会话 ID 和聚焦会话 ID，对话正文、提示词和命令输出均不读取。会话标识仅保存在内存里。偏好设置和导入的 PCM 音频保存在当前 Host 的插件数据目录。远程导入时，音频样本通过 CodexHost 传到主机。
+插件只使用 CodexHost 的公开扩展接口。活动摘要可能包含会话名和项目信息，插件用通知类型、编号与会话 ID 做判断，在最近提醒中显示匹配的标题和智能体名称。可选的前端入口传递子会话 ID 和聚焦会话 ID，对话正文、提示词和命令输出均不读取。最近提醒和会话标识仅保存在插件内存里，重启插件后清空。偏好设置和导入的 PCM 音频保存在当前 Host 的插件数据目录。远程导入时，音频样本通过 CodexHost 传到主机。
 
 插件自身不发起网络请求。`backend/windows.mjs` 使用 `node:child_process` 启动固定路径的 Windows PowerShell，播放命令为固定文本。后台在内存中把音频样本封装成 WAV，经标准输入传给播放器。不会执行用户指定的命令，不传入原文件路径。停用时回收计时器与播放进程。
 
@@ -56,7 +60,9 @@
 
 Task Chimes is a Windows host extension for CodexHost. Import the ZIP from Plugins, check that the extension is enabled, open its page and preview a chime at low volume. Sounds play on the Windows host even if settings are opened from another device. Pet Companion is optional.
 
-Clear is the default sound style at 70% volume. Try Soft for headphones. Each style has a different chime for each event. Changing styles preserves muted alerts and custom assignments. Import one 0.05–3 second integer PCM WAV up to 4 MB to replace the event switches with menus for the current style, Custom or Off. Removing the clip returns its events to the current style. On upgrade, legacy built-in tones use Clear.
+Clear is the default sound style at 70% volume. Try Soft for headphones. Each style has a different chime for each event. Changing styles preserves muted alerts and custom assignments. Import one 0.05–3 second integer PCM WAV up to 4 MB to add a source menu beside each event. Turning an alert off and on preserves its source. Removing the clip returns its events to the current style. On upgrade, legacy built-in tones use Clear.
+
+The latest alert card shows up to five batches of successfully played notifications, including grouped events. Previews never overwrite it and actual alerts take priority. On local pages, matched chat titles can be hidden under Other settings. When supported, Open chat uses the standalone CodexHost window on the host. Remote pages hide titles and navigation. The card and its identifiers live only in backend memory.
 
 Smart mode skips successful completions from known children. All events includes child threads. Completions plays successes only. Quiet hours follow the host clock. Manual previews still work when paused or in quiet hours.
 
@@ -72,4 +78,4 @@ node scripts/icon.mjs
 python scripts/package.py
 ```
 
-The ZIP, images and checksum are written to `dist/`. This independent community project uses the MIT license. The eight original sounds were made with [Surge XT](https://surge-synth-team.org/surge-xt/faq/). `backend/sounds.json` stores the mono 22050 Hz PCM16 samples as Base64. `tests/sounds.json` pins the SHA-256 of each master WAV, the PCM payload and the default 70% playback. The synthesizer is only needed for sound design.
+The ZIP, icon and checksum are written to `dist/0.3.0/`. For optional interaction tests, run `node --test tests/page.dom.mjs` with `jsdom` available to Node. This independent community project uses the MIT license. The eight original sounds were made with [Surge XT](https://surge-synth-team.org/surge-xt/faq/). `backend/sounds.json` stores the mono 22050 Hz PCM16 samples as Base64. `tests/sounds.json` pins the SHA-256 of each master WAV, the PCM payload and the default 70% playback. The synthesizer is only needed for sound design.

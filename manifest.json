@@ -1,21 +1,20 @@
 {
   "manifestVersion": 2,
   "id": "task-chimes",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "name": { "en": "Task Chimes", "zh-CN": "任务提示音" },
   "description": {
     "en": "Hear a chime on your Windows host when a turn finishes, fails or needs your approval or answer. Works with Pet Companion or on its own.",
     "zh-CN": "任务完成、失败、等待审批或提问时，在运行 CodexHost 的 Windows 电脑上播放提示音。可与宠物伙伴一起使用。"
   },
   "details": {
-    "en": "## Step away from the screen\nGet a distinct sound for each of four events, even with the main window minimized. Choose Clear or Soft, adjust volume and preview or mute individual alerts. Custom WAV clips and quiet hours are supported. Smart mode skips successful turns from known child threads.\n\n## Windows hosts only\nSound plays on the host computer, including when settings are opened remotely. Playback uses a fixed Windows PowerShell command and .NET SoundPlayer. No network service or external audio package is needed. The plugin never reads conversation content or changes your pet or system settings.",
-    "zh-CN": "## 离开屏幕也能听到提醒\n主窗口最小化后，插件仍在 CodexHost 后台检查任务状态。默认使用清透音效，也可切换到柔和。四类提醒可以分别试听、关闭或使用自定义 WAV。智能模式下，已识别的子会话成功结束时保持安静。支持音量调节和跨夜勿扰。\n\n## 适用于 Windows 主机\n声音从运行 CodexHost 的电脑播放。在其他设备打开设置，试听也会在这台电脑响起。插件通过固定的 Windows PowerShell 命令调用系统播放器，无需联网，不读取对话正文，不改动宠物或系统通知设置。"
+    "en": "## Step away from the screen\nGet a distinct sound for each of four events, even with the main window minimized. Check the last five alert batches to see which chat needed you. Previews never replace these records. Choose Clear or Soft, adjust volume and preview or mute individual alerts. Custom WAV clips and quiet hours are supported. Smart mode skips successful turns from known child threads.\n\n## Windows hosts only\nSound plays on the host computer, including when settings are opened remotely. Playback uses a fixed Windows PowerShell command and .NET SoundPlayer. No network service or external audio package is needed. Chat titles stay in memory and are hidden on remote pages. The plugin never reads conversation content or changes your pet or system settings.",
+    "zh-CN": "## 离开屏幕也能听到提醒\n主窗口最小化后，插件仍在 CodexHost 后台检查任务状态。打开插件就能查看最近 5 批提醒，试听不会覆盖记录。默认使用清透音效，也可切换到柔和。四类提醒可以分别试听、关闭或使用自定义 WAV。智能模式下，已识别的子会话成功结束时保持安静。支持音量调节和跨夜勿扰。\n\n## 适用于 Windows 主机\n声音从运行 CodexHost 的电脑播放。在其他设备打开设置，试听也会在这台电脑响起。插件通过固定的 Windows PowerShell 命令调用系统播放器，无需联网。会话标题只留在内存中，远程页面自动隐藏。插件不读取对话正文，不改动宠物或系统通知设置。"
   },
   "author": "Paiven",
   "repository": "https://github.com/paiwoo/codexhost-task-chimes",
   "categories": ["workflow", "tools"],
   "icon": "assets/icon.png",
-  "screenshots": ["assets/task-chimes-light.png", "assets/task-chimes-dark.png"],
   "page": {
     "apiVersion": 1,
     "entry": "page/index.mjs",

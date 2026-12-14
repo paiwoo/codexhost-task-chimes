@@ -1,0 +1,257 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { Cursor, Views, eligible, prioritize } from '../backend/events.mjs';
+import { preferences, quietNow, DEFAULTS, EVENTS, SOUNDS, MAX_SAMPLES } from '../shared/options.mjs';
+import { renderWav, decodeClip } from '../backend/audio.mjs';
+import { start } from '../backend/index.mjs';
+import { convertWav } from '../page/wav.mjs';
+
+const item = (revision, kind = 'completed', threadId = 'main', key = `turn-${revision}`) => ({
+  revision,
+  kind,
+  threadId,
+  key,
+});
+const snapshot = (revision, notifications = [], epoch = 'live') => ({ revision, notifications, epoch });
+const data = (b) => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
+
+test('first snapshot and host restart ignore history, even after an empty startup', () => {
+  const cursor = new Cursor();
+  assert.throws(() => cursor.read(snapshot(0, [], '')));
+  assert.deepEqual(cursor.read(snapshot(5, [item(5)])), []);
+  assert.deepEqual(cursor.read(snapshot(7, [item(6)])), [item(6)]);
+  assert.deepEqual(cursor.read(snapshot(1, [item(1)], 'new')), []);
+  assert.deepEqual(cursor.read(snapshot(2, [item(2)], 'new')), [item(2)]);
+});
+test('unordered events, stale snapshots, same key reappearing and metadata-only updates', () => {
+  const cursor = new Cursor();
+  cursor.read(snapshot(0));
+  assert.deepEqual(cursor.read(snapshot(5, [item(5), item(3), item(4), item(5), null, item(6)])), [
+    item(3),
+    item(4),
+    item(5),
+  ]);
+  assert.deepEqual(cursor.read(snapshot(4, [item(4)])), []);
+  assert.deepEqual(cursor.read(snapshot(7, [item(5), item(6, 'completed', 'main', 'turn-3')])), []);
+  assert.deepEqual(cursor.read(snapshot(10, [item(9, 'interrupted'), item(10)])), [item(10)]);
+});
+test('notifications remain usable when their session is outside the 32 visible entries', () => {
+  const cursor = new Cursor();
+  cursor.read(snapshot(0));
+  const list = Array.from({ length: 256 }, (_, n) => item(n + 1, 'completed', `t${n}`));
+  assert.equal(cursor.read({ ...snapshot(257, list), sessions: [] }).length, 256);
+  assert.equal(cursor.read(snapshot(257, list)).length, 0);
+});
+test('filters only known child successes, leaves requests and failures audible', () => {
+  const views = new Views();
+  views.update({ id: 'left', children: ['child'], focus: 'main' }, 100);
+  const context = views.state(101);
+  for (const kind of EVENTS)
+    assert.equal(eligible(item(1, kind, 'child'), DEFAULTS, context, new Date()), kind !== 'completed');
+  assert.ok(eligible(item(1, 'completed', 'child'), { ...DEFAULTS, mode: 'all' }, context, new Date()));
+  assert.ok(eligible(item(2), DEFAULTS, context, new Date()));
+  assert.ok(!eligible(item(2), { ...DEFAULTS, muteFocused: true }, context, new Date()));
+  assert.ok(!eligible(item(1, 'approval'), { ...DEFAULTS, mode: 'complete' }, context, new Date()));
+  assert.ok(!eligible(item(2), { ...DEFAULTS, completed: 'off' }, context, new Date()));
+  assert.ok(eligible(item(1, 'completed', 'child'), DEFAULTS, views.state(95000), new Date()));
+});
+test('independent clients release and refresh filters without persisting thread data', () => {
+  const views = new Views();
+  assert.equal(views.update({ id: 'never', focus: 'main' }), false);
+  assert.equal(views.update({ id: 'x', children: [false], focus: '' }), false);
+  views.update({ id: 'a', children: ['a1'], focus: 'a' }, 500);
+  views.update({ id: 'b', children: ['b1'], focus: 'b' }, 500);
+  views.update({ id: 'a', focus: '' }, 600);
+  assert.deepEqual([...views.state(1000).focused], ['b']);
+  views.update({ id: 'b', leave: true });
+  assert.deepEqual([...views.state(1000).children], ['a1']);
+});
+test('half-open quiet intervals across midnight and during the day', () => {
+  const check = (from, until, h, m) =>
+    quietNow({ ...DEFAULTS, quiet: true, from, until }, new Date(2026, 5, 30, h, m));
+  assert.equal(check('23:00', '08:00', 22, 59), false);
+  assert.equal(check('23:00', '08:00', 23, 0), true);
+  assert.equal(check('23:00', '08:00', 0, 0), true);
+  assert.equal(check('23:00', '08:00', 8, 0), false);
+  assert.equal(check('12:00', '13:00', 12, 30), true);
+  assert.equal(check('12:00', '13:00', 13, 0), false);
+  assert.deepEqual(
+    preferences({ volume: 999, mode: 'bad', quiet: 'yes', from: '28:00', completed: 'else' }),
+    DEFAULTS,
+  );
+});
+test('batch priority includes requests and failures', () => {
+  assert.equal(prioritize(EVENTS.map((key, i) => item(i, key))).kind, 'failed');
+  assert.equal(prioritize([item(1), item(2, 'question')]).kind, 'question');
+});
+test('five distinct PCM chimes with bounded peaks, lead-in, fade and independent volume', () => {
+  const lengths = new Set();
+  for (const tone of SOUNDS.slice(0, 5)) {
+    const wav = renderWav(tone, 100),
+      quiet = renderWav(tone, 25);
+    assert.equal(wav.toString('ascii', 0, 4), 'RIFF');
+    assert.equal(wav.readUInt32LE(4), wav.length - 8);
+    assert.equal(wav.readUInt32LE(40), wav.length - 44);
+    assert.equal(wav.readUInt32LE(24), 22050);
+    assert.ok(!wav.subarray(44, 7000).some(Boolean));
+    assert.ok(!wav.subarray(-100).some(Boolean));
+    let peak = 0;
+    for (let i = 44; i < wav.length; i += 2) {
+      const sample = wav.readInt16LE(i);
+      peak = Math.max(peak, Math.abs(sample));
+      assert.ok(Math.abs(quiet.readInt16LE(i) - sample / 4) < 1);
+    }
+    assert.ok(peak > 8000 && peak < 32000);
+    lengths.add(wav.length);
+  }
+  assert.equal(lengths.size, 5);
+  assert.ok(!renderWav('wood', 0).subarray(44).some(Boolean));
+});
+test('custom PCM round trip, stereo conversion and malformed files', () => {
+  const wav = renderWav('glass', 80),
+    pcm = decodeClip(convertWav(data(wav)));
+  assert.deepEqual(pcm, wav.subarray(44));
+  const stereo = Buffer.alloc(44 + pcm.length * 2);
+  wav.copy(stereo, 0, 0, 44);
+  stereo.writeUInt32LE(stereo.length - 8, 4);
+  stereo.writeUInt32LE(stereo.length - 44, 40);
+  stereo.writeUInt16LE(2, 22);
+  stereo.writeUInt32LE(22050 * 4, 28);
+  stereo.writeUInt16LE(4, 32);
+  for (let i = 0; i < pcm.length; i += 2) {
+    stereo.writeInt16LE(pcm.readInt16LE(i), 44 + i * 2);
+    stereo.writeInt16LE(pcm.readInt16LE(i), 46 + i * 2);
+  }
+  assert.deepEqual(decodeClip(convertWav(data(stereo))), pcm);
+  assert.throws(() => convertWav(new ArrayBuffer(6)));
+  assert.throws(() => convertWav(data(renderWav('echo', 0))));
+  const broken = Buffer.from(wav);
+  broken.writeUInt32LE(0x7fffffff, 40);
+  assert.throws(() => convertWav(data(broken)));
+  assert.equal(decodeClip('not wav'), null);
+  assert.equal(decodeClip(Buffer.alloc(MAX_SAMPLES * 2 + 2).toString('base64')), null);
+});
+
+async function setup(t, opts = {}) {
+  const dataDir = await mkdtemp(join(tmpdir(), 'task-chimes-test-'));
+  const methods = new Map(),
+    plays = [];
+  let current = snapshot(1, [item(1)]),
+    stored = opts,
+    reads = 0,
+    released = 0;
+  const ctx = {
+    dataDir,
+    handle: (name, fn) => methods.set(name, fn),
+    readSettings: async () => stored,
+    writeSettings: async (v) => {
+      stored = v;
+    },
+    activity: {
+      async read() {
+        reads++;
+        if (current instanceof Error) throw current;
+        return current;
+      },
+    },
+  };
+  const player = {
+    supported: true,
+    play: async (bytes) => {
+      plays.push(bytes);
+      return true;
+    },
+    stop: () => {
+      released++;
+    },
+  };
+  let cleanup = await start(ctx, player, 12);
+  t.after(async () => {
+    await cleanup();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+  return {
+    dataDir,
+    plays,
+    set(v) {
+      current = v;
+    },
+    call: (k, v) => methods.get(k)(v),
+    get reads() {
+      return reads;
+    },
+    get released() {
+      return released;
+    },
+    stop: () => cleanup(),
+    restart: async () => {
+      await cleanup();
+      cleanup = await start(ctx, player, 12);
+    },
+  };
+}
+test('background processing without an open settings view, muted history and teardown', async (t) => {
+  const h = await setup(t, { merge: false });
+  await delay(35);
+  assert.equal(h.plays.length, 0);
+  h.set(snapshot(2, [item(2)]));
+  await delay(65);
+  assert.equal(h.plays.length, 1);
+  await h.call('change', { enabled: false });
+  h.set(snapshot(3, [item(3)]));
+  await delay(45);
+  await h.call('change', { enabled: true });
+  await delay(45);
+  assert.equal(h.plays.length, 1);
+  h.set(new Error('offline'));
+  await delay(45);
+  assert.equal(h.call('status').connection, 'retrying');
+  h.set(snapshot(5, [item(5, 'approval')]));
+  await delay(130);
+  assert.equal(h.plays.length, 2);
+  await h.stop();
+  const count = h.reads;
+  await delay(40);
+  assert.equal(h.reads, count);
+  assert.ok(h.released);
+});
+test('merged bursts, cancellation before audio, no duplicate clients', async (t) => {
+  const h = await setup(t);
+  await delay(25);
+  h.call('view', { id: 'one', children: [], focus: '' });
+  h.call('view', { id: 'two', children: [], focus: '' });
+  h.set(snapshot(4, [item(2), item(3, 'failed'), item(4, 'question')]));
+  await delay(330);
+  assert.equal(h.plays.length, 1);
+  assert.equal(h.call('status').last.kind, 'failed');
+  h.set(snapshot(6, [item(6)]));
+  await delay(45);
+  await h.call('change', { volume: 0 });
+  await delay(290);
+  assert.equal(h.plays.length, 1);
+  assert.equal(await h.call('preview', { kind: 'completed' }), 'silent');
+});
+test('private clip persistence, preview, reset, removal and rejected preference keys', async (t) => {
+  const h = await setup(t);
+  const pcm = convertWav(data(renderWav('wood', 85)));
+  await assert.rejects(h.call('change', { completed: 'custom' }));
+  await assert.rejects(h.call('change', { from: '08:00' }));
+  await assert.rejects(h.call('change', { command: 'ignored' }));
+  await assert.rejects(h.call('importClip', { pcm: 'A' }));
+  await h.call('importClip', { pcm });
+  await h.call('change', { completed: 'custom', volume: 48 });
+  await h.restart();
+  assert.equal(h.call('status').prefs.volume, 48);
+  assert.equal(await h.call('preview', { kind: 'completed' }), 'played');
+  assert.deepEqual(h.plays[0], renderWav('custom', 48, decodeClip(pcm)));
+  assert.deepEqual(await readFile(join(h.dataDir, 'custom.pcm')), decodeClip(pcm));
+  assert.equal((await h.call('reset')).custom, true);
+  await h.call('change', { question: 'custom' });
+  await h.call('removeClip');
+  assert.deepEqual(h.call('status').prefs, DEFAULTS);
+  assert.deepEqual(await readdir(h.dataDir), []);
+});

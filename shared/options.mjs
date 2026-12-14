@@ -1,25 +1,28 @@
-export const EVENTS = ['completed', 'failed', 'approval', 'question'];
-export const SOUNDS = ['bloom', 'wood', 'glass', 'echo', 'drop', 'custom', 'off'];
+export const EVENTS = ['completed', 'approval', 'question', 'failed'];
+export const STYLES = ['clear', 'soft'];
+export const SOUNDS = ['builtin', 'custom', 'off'];
 export const SAMPLE_RATE = 22050;
 export const MAX_SAMPLES = SAMPLE_RATE * 3;
 export const DEFAULTS = Object.freeze({
   enabled: true,
   volume: 70,
+  style: 'clear',
   mode: 'smart',
   merge: true,
   muteFocused: false,
   quiet: false,
   from: '23:00',
   until: '08:00',
-  completed: 'bloom',
-  failed: 'wood',
-  approval: 'glass',
-  question: 'echo',
+  completed: 'builtin',
+  failed: 'builtin',
+  approval: 'builtin',
+  question: 'builtin',
 });
 
 export function validSetting(key, value) {
   if (!Object.hasOwn(DEFAULTS, key)) return false;
   if (EVENTS.includes(key)) return SOUNDS.includes(value);
+  if (key === 'style') return STYLES.includes(value);
   if (key === 'volume') return Number.isInteger(value) && value >= 0 && value <= 100;
   if (key === 'mode') return ['smart', 'all', 'complete'].includes(value);
   if (key === 'from' || key === 'until')
@@ -28,6 +31,7 @@ export function validSetting(key, value) {
 }
 
 export function preferences(raw = {}) {
+  // Retired 0.1.0 tone names fall back to the new theme. Keep Off and Custom intact.
   const result = { ...DEFAULTS };
   for (const key of Object.keys(DEFAULTS)) {
     if (validSetting(key, raw?.[key])) result[key] = raw[key];

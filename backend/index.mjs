@@ -54,8 +54,8 @@ export async function start(ctx, player, interval = 650) {
     cancelled = false;
     let ok = false;
     try {
-      const tone = prefs[kind] === 'custom' && !clip ? DEFAULTS[kind] : prefs[kind];
-      ok = await player.play(renderWav(tone, prefs.volume, clip));
+      const tone = prefs[kind] === 'custom' && clip ? 'custom' : kind;
+      ok = await player.play(renderWav(tone, prefs.volume, clip, prefs.style));
     } catch {
       ok = false;
     } finally {

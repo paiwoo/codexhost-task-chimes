@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Cursor, Views, eligible, prioritize } from '../backend/events.mjs';
-import { preferences, quietNow, DEFAULTS, EVENTS, SOUNDS, MAX_SAMPLES } from '../shared/options.mjs';
+import { preferences, quietNow, DEFAULTS, EVENTS, STYLES, MAX_SAMPLES } from '../shared/options.mjs';
 import { renderWav, decodeClip } from '../backend/audio.mjs';
 import { start } from '../backend/index.mjs';
 import { convertWav } from '../page/wav.mjs';
@@ -88,11 +89,25 @@ test('batch priority includes requests and failures', () => {
   assert.equal(prioritize(EVENTS.map((key, i) => item(i, key))).kind, 'failed');
   assert.equal(prioritize([item(1), item(2, 'question')]).kind, 'question');
 });
-test('five distinct PCM chimes with bounded peaks, lead-in, fade and independent volume', () => {
-  const lengths = new Set();
-  for (const tone of SOUNDS.slice(0, 5)) {
-    const wav = renderWav(tone, 100),
-      quiet = renderWav(tone, 25);
+test('the two palettes reproduce all eight original previews at the default volume', async () => {
+  const locked = JSON.parse(await readFile(new URL('sounds.json', import.meta.url), 'utf8'));
+  const bank = JSON.parse(await readFile(new URL('../backend/sounds.json', import.meta.url), 'utf8'));
+  const hash = (b) => createHash('sha256').update(b).digest('hex');
+  const seen = new Set();
+  for (const style of STYLES) for (const kind of EVENTS) {
+    const key = `${style}/${kind}`;
+    const pcm = decodeClip(bank[style][kind]);
+    const preview = renderWav(kind, DEFAULTS.volume, null, style);
+    const raw = Buffer.concat([preview.subarray(0, 44), pcm]);
+    raw.writeUInt32LE(raw.length - 8, 4);
+    raw.writeUInt32LE(pcm.length, 40);
+    assert.equal(hash(pcm), locked[key].pcm);
+    assert.equal(hash(raw), locked[key].source);
+    assert.equal(hash(preview), locked[key].playback70);
+    assert.deepEqual(renderWav('custom', 70, decodeClip(convertWav(data(raw)))), preview);
+    seen.add(hash(preview));
+    const wav = renderWav(kind, 100, null, style),
+      quiet = renderWav(kind, 25, null, style);
     assert.equal(wav.toString('ascii', 0, 4), 'RIFF');
     assert.equal(wav.readUInt32LE(4), wav.length - 8);
     assert.equal(wav.readUInt32LE(40), wav.length - 44);
@@ -106,13 +121,21 @@ test('five distinct PCM chimes with bounded peaks, lead-in, fade and independent
       assert.ok(Math.abs(quiet.readInt16LE(i) - sample / 4) < 1);
     }
     assert.ok(peak > 8000 && peak < 32000);
-    lengths.add(wav.length);
   }
-  assert.equal(lengths.size, 5);
-  assert.ok(!renderWav('wood', 0).subarray(44).some(Boolean));
+  assert.equal(seen.size, 8);
+  assert.ok(!renderWav('failed', 0).subarray(44).some(Boolean));
+  assert.throws(() => renderWav('completed', 70, null, 'unknown'));
+  assert.throws(() => renderWav('bloom', 70));
+});
+test('legacy settings retain volume, schedule, custom assignments and muted events', () => {
+  const old = { completed: 'bloom', failed: 'off', question: 'custom', approval: 'glass',
+    quiet: true, from: '00:30', volume: 35 };
+  assert.deepEqual(preferences(old), { ...DEFAULTS, style: 'clear', failed: 'off', question: 'custom',
+    quiet: true, from: '00:30', volume: 35 });
+  assert.equal(preferences({style: 'unknown'}).style, 'clear');
 });
 test('custom PCM round trip, stereo conversion and malformed files', () => {
-  const wav = renderWav('glass', 80),
+  const wav = renderWav('approval', 80),
     pcm = decodeClip(convertWav(data(wav)));
   assert.deepEqual(pcm, wav.subarray(44));
   const stereo = Buffer.alloc(44 + pcm.length * 2);
@@ -128,7 +151,7 @@ test('custom PCM round trip, stereo conversion and malformed files', () => {
   }
   assert.deepEqual(decodeClip(convertWav(data(stereo))), pcm);
   assert.throws(() => convertWav(new ArrayBuffer(6)));
-  assert.throws(() => convertWav(data(renderWav('echo', 0))));
+  assert.throws(() => convertWav(data(renderWav('question', 0))));
   const broken = Buffer.from(wav);
   broken.writeUInt32LE(0x7fffffff, 40);
   assert.throws(() => convertWav(data(broken)));
@@ -235,9 +258,56 @@ test('merged bursts, cancellation before audio, no duplicate clients', async (t)
   assert.equal(h.plays.length, 1);
   assert.equal(await h.call('preview', { kind: 'completed' }), 'silent');
 });
+test('all event previews and background notifications follow the selected style', async (t) => {
+  const h = await setup(t, { merge: false });
+  assert.equal(h.call('status').prefs.style, 'clear');
+  await assert.rejects(h.call('change', { style: 'other' }));
+  await assert.rejects(h.call('change', { completed: 'bloom' }));
+  let revision = 1;
+  for (const style of STYLES) {
+    await h.call('change', { style });
+    for (const kind of EVENTS) {
+      assert.equal(await h.call('preview', { kind }), 'played');
+      const preview = h.plays.at(-1);
+      assert.deepEqual(preview, renderWav(kind, 70, null, style));
+      const before = h.plays.length;
+      revision++;
+      h.set(snapshot(revision, [item(revision, kind)]));
+      for (let i=0; i<50 && h.plays.length===before; i++) await delay(10);
+      assert.equal(h.plays.length, before + 1);
+      assert.deepEqual(h.plays.at(-1), preview);
+      assert.equal(h.call('status').last.manual, false);
+    }
+  }
+});
+test('style changes preserve custom and off, removal returns to the active palette', async (t) => {
+  const h = await setup(t);
+  const pcm = convertWav(data(renderWav('approval', 30)));
+  await h.call('importClip', { pcm });
+  await h.call('change', { completed: 'custom', approval: 'off' });
+  await h.call('change', { style: 'soft' });
+  await h.restart();
+  assert.equal(h.call('status').prefs.style, 'soft');
+  assert.equal(await h.call('preview', {kind:'approval'}), 'silent');
+  assert.equal(await h.call('preview', {kind:'completed'}), 'played');
+  assert.deepEqual(h.plays[0], renderWav('custom', 70, decodeClip(pcm)));
+  const next = await h.call('removeClip');
+  assert.equal(next.prefs.completed, 'builtin');
+  assert.equal(next.prefs.approval, 'off');
+  assert.equal(await h.call('preview', {kind:'completed'}), 'played');
+  assert.deepEqual(h.plays[1], renderWav('completed', 70, null, 'soft'));
+  assert.deepEqual((await h.call('reset')).prefs, DEFAULTS);
+});
+test('missing custom clip uses the active style without silently discarding the assignment', async (t) => {
+  const h = await setup(t, { style: 'soft', question: 'custom' });
+  assert.equal(h.call('status').custom, false);
+  assert.equal(await h.call('preview', { kind: 'question' }), 'played');
+  assert.deepEqual(h.plays[0], renderWav('question', 70, null, 'soft'));
+  assert.equal(h.call('status').prefs.question, 'custom');
+});
 test('private clip persistence, preview, reset, removal and rejected preference keys', async (t) => {
   const h = await setup(t);
-  const pcm = convertWav(data(renderWav('wood', 85)));
+  const pcm = convertWav(data(renderWav('failed', 85)));
   await assert.rejects(h.call('change', { completed: 'custom' }));
   await assert.rejects(h.call('change', { from: '08:00' }));
   await assert.rejects(h.call('change', { command: 'ignored' }));

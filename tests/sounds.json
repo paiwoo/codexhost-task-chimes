@@ -1,0 +1,42 @@
+{
+  "clear/completed": {
+    "source": "a3e4ccbaf386afac4f647e5062f4e9c7f1a3f25654e2dc186ae08ff156873518",
+    "playback70": "3d64c8b4af4bb57832f1624a5149eb8a6e2451f73bc2aeaed61cd9cafaa0793e",
+    "pcm": "d155a2afbb49506392818088fc9c1f285abeb0c74931a0e2e5c865c26749ccc4"
+  },
+  "clear/approval": {
+    "source": "03ac304bf7b27afbe374c90ada694d99f83ab7730bcc7e981035e6503975eae1",
+    "playback70": "0793df88938ac2f29f239f318d1e113dcc1b0b2778caf75854f34f42bdd8b02b",
+    "pcm": "f9215bc63e686dbae64a4b460c2884ed24d2c020998406a9e68a93a0e039fa60"
+  },
+  "clear/question": {
+    "source": "816124aa67a19c7832d1ef29f49be67368b4ea61c6b7fc25b3f5e618079a49e7",
+    "playback70": "39aa825c3e656f0400ac2c4cb1fd1eeea6ad9870df6c982b4ebb430cdc64b066",
+    "pcm": "b1bb15d6dd57803a1a308bf447926b5d1b2e086557fa5e14bfb1163f94a8241c"
+  },
+  "clear/failed": {
+    "source": "a0e0f80403edb07cf8e900ac1406b81d06a2e610c5b383e40294e8464208f785",
+    "playback70": "fe024995715b2c5f53e0574b8588f7a84190ea6de2376381f880eccf2031afbb",
+    "pcm": "4b004008a8846673a99d64ddbcaf4d570a424a36195efc076c95dca32b918705"
+  },
+  "soft/completed": {
+    "source": "cc5045b530ecee5d84640a1a480aae5997c380414968d0b95fc7adc43c330c8c",
+    "playback70": "5889806433e433d3cfc93dd56818217bd54577b9cea035e80c349e007cd00517",
+    "pcm": "f19fb96e8b73012d8511f6fc365853e10b4188bb832896ec5015926ca6977609"
+  },
+  "soft/approval": {
+    "source": "5a3d837027a4ba151718b6f752a47914bc23a4429412120bbf11493a6e44d2fc",
+    "playback70": "a05ec01b5bb24404038bf763582de527b17385e2545c46c2e3d5149349ce458b",
+    "pcm": "160e1798f45b58d1df2ef56812b7301ccdd30b9a8048125b5cd56fd25200673c"
+  },
+  "soft/question": {
+    "source": "2d44ef2dd1d00db7e0ae029825919e930bde249aad2f06b6dcc0e584e945b3bc",
+    "playback70": "8787e6fa6d5a1c89c1c3bc5c7de465926bf501ea75fb53532c32c777c7c3568c",
+    "pcm": "354609567464edffa3697572eda16f3368fa7bb79d7236abeeb4fbfbc461ee8d"
+  },
+  "soft/failed": {
+    "source": "2f1f468b54d2dd9b65a8b3ed0718eb76c404396df8220847c4c3151f58b6de11",
+    "playback70": "0aea62338da8e758d8bf3b30d92cb015f88b3fcf8d4ac01d24956a14b0942d1d",
+    "pcm": "bc8a285b72e4586d9bbf6b7fed9535799ac73b99f855ebc9a01ee086106117ff"
+  }
+}

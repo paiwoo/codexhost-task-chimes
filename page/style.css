@@ -228,6 +228,20 @@
   min-height: 58px;
   gap: 10px;
 }
+.tc .tc-style {
+  border-top: 1px solid var(--line);
+}
+.tc .tc-style .tc-options {
+  width: auto;
+  min-width: 148px;
+}
+.tc .tc-event .tc-toggle {
+  margin-left: 6px;
+}
+.tc .tc-toggle:disabled {
+  opacity: 0.48;
+  cursor: default;
+}
 .tc .tc-level svg {
   color: var(--teal);
 }
@@ -307,7 +321,7 @@
   color: var(--teal);
   background: var(--tint);
   border-color: transparent;
-  min-width: 78px;
+  min-width: 114px;
 }
 .tc .tc-test svg {
   width: 14px;
@@ -455,6 +469,9 @@
     padding: 8px;
     min-width: 36px;
     min-height: 36px;
+  }
+  .tc .tc-style .tc-options {
+    min-width: 130px;
   }
   .tc .tc-test span {
     display: none;

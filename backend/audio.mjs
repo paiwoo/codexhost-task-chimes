@@ -1,43 +1,19 @@
-import { SAMPLE_RATE as RATE, MAX_SAMPLES } from '../shared/options.mjs';
+import { readFileSync } from 'node:fs';
+import { DEFAULTS, EVENTS, STYLES, SAMPLE_RATE as RATE, MAX_SAMPLES } from '../shared/options.mjs';
 
-// Original, offline chimes. Time in seconds, pitch in Hz, decay, level.
-const scores = {
-  bloom: [
-    [0, 587.33, 0.48, 0.75],
-    [0.125, 880, 0.58, 0.82],
-    [0.265, 1174.66, 0.68, 0.58],
-  ],
-  wood: [
-    [0, 440, 0.33, 0.95],
-    [0.21, 329.63, 0.43, 0.89],
-    [0.44, 293.66, 0.42, 0.6],
-  ],
-  glass: [
-    [0, 987.77, 0.45, 0.72],
-    [0.27, 987.77, 0.52, 0.78],
-  ],
-  echo: [
-    [0, 659.25, 0.46, 0.78],
-    [0.2, 830.61, 0.55, 0.84],
-  ],
-  drop: [[0, 783.99, 0.55, 0.95]],
-};
-
-function synth(name) {
-  const notes = Object.hasOwn(scores, name) ? scores[name] : scores.bloom;
-  const out = new Float32Array(Math.ceil(Math.max(...notes.map(([t, , d]) => t + d)) * RATE));
-  for (const [offset, hz, duration, level] of notes) {
-    const start = Math.round(offset * RATE);
-    for (let j = 0; j < duration * RATE && start + j < out.length; j++) {
-      const t = j / RATE,
-        phase = 2 * Math.PI * hz * t;
-      const envelope = Math.min(1, t / 0.009, (duration - t) / 0.08) * Math.exp((-4.35 * t) / duration);
-      const overtone = name === 'wood' ? 0.33 * Math.sin(phase * 2) : 0.12 * Math.sin(phase * 2.003);
-      out[start + j] +=
-        level * envelope * (Math.sin(phase) + overtone * Math.exp(-11 * t) + 0.035 * Math.sin(3 * phase));
-    }
+// The Host accepts JSON resources. Read only the bundled, fixed-format PCM once at activation.
+const bank = JSON.parse(readFileSync(new URL('./sounds.json', import.meta.url), 'utf8'));
+if (bank.format !== 'pcm_s16le' || bank.rate !== RATE || bank.channels !== 1)
+  throw new Error('Unsupported sound bank format');
+const sounds = new Map();
+for (const style of STYLES) {
+  const palette = new Map();
+  for (const kind of EVENTS) {
+    const pcm = decodeClip(bank[style]?.[kind]);
+    if (!pcm) throw new Error(`Invalid bundled sound: ${style}/${kind}`);
+    palette.set(kind, pcm);
   }
-  return out;
+  sounds.set(style, palette);
 }
 
 export function decodeClip(encoded) {
@@ -54,14 +30,13 @@ export function decodeClip(encoded) {
   return null;
 }
 
-export function renderWav(name, volume, clip) {
-  const custom = name === 'custom' && clip;
-  const samples = custom
-    ? Float32Array.from({ length: clip.length / 2 }, (_, i) => clip.readInt16LE(2 * i) / 32768)
-    : synth(name);
+export function renderWav(name, volume, clip, style = DEFAULTS.style) {
+  const pcm = name === 'custom' ? clip : sounds.get(style)?.get(name);
+  if (!pcm) throw new Error('Unknown sound');
+  const frames = pcm.length / 2;
   // A short silent lead-in gives sleeping output devices time to wake.
   const lead = Math.floor(RATE * 0.18),
-    count = samples.length + lead + Math.floor(RATE * 0.04);
+    count = frames + lead + Math.floor(RATE * 0.04);
   const wav = Buffer.alloc(44 + count * 2);
   wav.write('RIFF', 0);
   wav.writeUInt32LE(wav.length - 8, 4);
@@ -76,10 +51,11 @@ export function renderWav(name, volume, clip) {
   wav.write('data', 36);
   wav.writeUInt32LE(count * 2, 40);
   const gain = (Math.max(0, Math.min(100, volume)) / 100) * 0.64;
-  for (let i = 0; i < samples.length; i++) {
-    const fade = custom ? Math.min(1, i / 100, (samples.length - 1 - i) / 100) : 1;
+  for (let i = 0; i < frames; i++) {
+    const fade = Math.min(1, i / 100, (frames - 1 - i) / 100);
+    const sample = pcm.readInt16LE(i * 2) / 32768;
     wav.writeInt16LE(
-      Math.round(32767 * Math.max(-1, Math.min(1, samples[i] * gain * fade))),
+      Math.round(32767 * Math.max(-1, Math.min(1, sample * gain * fade))),
       44 + 2 * (i + lead),
     );
   }

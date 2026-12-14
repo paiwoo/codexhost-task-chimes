@@ -1,4 +1,4 @@
-import { EVENTS, SOUNDS } from '../shared/options.mjs';
+import { EVENTS, SOUNDS, STYLES } from '../shared/options.mjs';
 import { text } from './labels.mjs';
 import { convertWav } from './wav.mjs';
 
@@ -70,14 +70,20 @@ export function mount(root, api) {
       <div class="tc-alert" role="alert" hidden></div>
       <section class="tc-box tc-level"><label>${icon('volume')}<b>${t('volume')}</b>
         <input type="range" data-pref="volume" min="0" max="100" step="1" aria-label="${t('volume')}"><output></output>
-      </label></section>
+      </label>
+        <div class="tc-row tc-style"><b>${t('style')}</b>
+          <div class="tc-options" role="group" aria-label="${t('style')}">${STYLES.map((style) => `<button type="button" data-style="${style}">${t(style)}</button>`).join('')}</div>
+        </div>
+      </section>
       <h2>${t('events')}</h2><section class="tc-box">
         ${EVENTS.map(
           (
             key,
           ) => `<div class="tc-row tc-event" data-event="${key}"><span class="tc-symbol">${icon(key)}</span>
-        <b>${t(key)}</b><select aria-label="${t(key)}" data-pref="${key}">${SOUNDS.map((sound) => `<option value="${sound}">${t(sound)}</option>`).join('')}</select>
-        <button type="button" class="tc-test" data-play="${key}" title="${t('previewHint')}" aria-label="${t('test')} · ${t(key)}">${icon('play')}<span>${t('test')}</span></button></div>`,
+        <b>${t(key)}</b>
+        <button type="button" class="tc-test" data-play="${key}" title="${t('previewHint')}" aria-label="${t('test')} · ${t(key)}">${icon('play')}<span>${t('test')}</span></button>
+        <input class="tc-toggle" type="checkbox" role="switch" data-alert="${key}" aria-label="${t(key)}">
+        <select hidden aria-label="${t(key)}" data-pref="${key}">${SOUNDS.map((sound) => `<option value="${sound}">${t(sound)}</option>`).join('')}</select></div>`,
         ).join('')}
         <details><summary>${icon('upload')}${t('local')}<span class="tc-dot"></span></summary>
           <div class="tc-import"><small>${t('format')} ${t('transfer')}</small>
@@ -131,14 +137,22 @@ export function mount(root, api) {
     $('.tc-alert').textContent = t(alert);
     for (const key of EVENTS) {
       const select = control(key),
+        sw = $(`[data-alert="${key}"]`),
         button = $(`[data-play="${key}"]`);
+      const showSource = custom || p[key] === 'custom';
+      select.hidden = !showSource;
+      sw.hidden = showSource;
+      sw.checked = p[key] !== 'off';
+      select.querySelector('[value="builtin"]').textContent = t(p.style);
       select.querySelector('[value="custom"]').disabled = !custom;
       const inactive = p.mode === 'complete' && key !== 'completed';
-      select.disabled = inactive;
+      select.disabled = inactive || !showSource;
+      sw.disabled = inactive || showSource;
       $(`[data-event="${key}"]`).classList.toggle('tc-inactive', inactive);
       button.disabled = inactive || !supported || !p.volume || p[key] === 'off' || !!preview;
       button.classList.toggle('tc-playing', preview === key);
       button.setAttribute('aria-busy', String(preview === key));
+      button.querySelector('span').textContent = t(preview === key ? 'playing' : 'test');
     }
     each('[data-pref]', (input) => {
       const key = input.dataset.pref;
@@ -146,6 +160,10 @@ export function mount(root, api) {
       else if (input !== deferred && input.value !== String(p[key])) input.value = String(p[key]);
     });
     if (!deferred) volume(p.volume);
+    each('[data-style]', (button) => {
+      button.setAttribute('aria-pressed', String(button.dataset.style === p.style));
+      button.disabled = !!preview;
+    });
     each('[data-mode]', (button) =>
       button.setAttribute('aria-pressed', String(button.dataset.mode === p.mode)),
     );
@@ -204,8 +222,10 @@ export function mount(root, api) {
   async function click(event) {
     const btn = event.target.closest?.('button');
     if (!btn || btn.disabled) return;
-    const { action, mode, play } = btn.dataset;
-    if (mode) save('change', { mode });
+    const { action, mode, play, style } = btn.dataset;
+    if (style) {
+      if (style !== state.prefs.style) save('change', { style });
+    } else if (mode) save('change', { mode });
     else if (play && !preview) {
       preview = play;
       ticket++;
@@ -237,6 +257,10 @@ export function mount(root, api) {
   async function change(event) {
     const el = event.target,
       key = el.dataset.pref;
+    if (el.dataset.alert) {
+      save('change', { [el.dataset.alert]: el.checked ? 'builtin' : 'off' });
+      return;
+    }
     if (el.type === 'file') {
       const file = el.files?.[0];
       el.value = '';

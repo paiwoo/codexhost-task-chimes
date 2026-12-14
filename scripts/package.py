@@ -1,4 +1,5 @@
 """Build from an explicit list. Uses Python's standard library only."""
+import base64
 import hashlib
 import json
 import re
@@ -12,9 +13,20 @@ version = manifest['version']
 assert version == json.loads((ROOT / 'package.json').read_text('utf-8'))['version']
 assert re.fullmatch(r'\d+\.\d+\.\d+', version) and manifest['id'] == 'task-chimes'
 assets = [manifest['icon'], *manifest.get('screenshots', [])]
+locked = json.loads((ROOT / 'tests' / 'sounds.json').read_text('utf-8'))
+tones = [f'{style}/{event}' for style in ('clear', 'soft')
+         for event in ('completed', 'approval', 'question', 'failed')]
+assert set(tones) == set(locked)
+bank = json.loads((ROOT / 'backend' / 'sounds.json').read_text('utf-8'))
+assert (bank['rate'], bank['format'], bank['channels']) == (22050, 'pcm_s16le', 1)
+for tone in tones:
+    style, event = tone.split('/')
+    samples = base64.b64decode(bank[style][event], validate=True)
+    assert hashlib.sha256(samples).hexdigest() == locked[tone]['pcm'], tone
 files = ['manifest.json', 'README.md', 'LICENSE', 'backend/index.mjs', 'backend/audio.mjs',
          'backend/events.mjs', 'backend/windows.mjs', 'shared/options.mjs', 'web/index.mjs',
-         'desktop/index.js', 'page/index.mjs', 'page/labels.mjs', 'page/wav.mjs', 'page/style.css', *assets]
+         'desktop/index.js', 'page/index.mjs', 'page/labels.mjs', 'page/wav.mjs', 'page/style.css',
+         'backend/sounds.json', *assets]
 DIST.mkdir(exist_ok=True)
 archive = DIST / f'task-chimes-{version}.zip'
 exemptions = []

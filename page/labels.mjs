@@ -1,11 +1,11 @@
 export const text = {
   title: ['任务提示音', 'Task Chimes'],
   on: ['声音提醒', 'Sound alerts'],
-  host: ['声音从 Windows 主机播放', 'Sounds play on the Windows host'],
+  host: ['声音从运行 CodexHost 的电脑播放', 'Sounds play on the computer running CodexHost'],
   starting: ['正在连接…', 'Connecting…'],
   listening: ['正在监听', 'Listening'],
   retrying: ['正在重连', 'Reconnecting'],
-  unsupported: ['需要 Windows 主机', 'Windows host required'],
+  unsupported: ['需要 Windows 或 macOS 主机', 'Windows or macOS host required'],
   unavailable: [
     '当前版本不支持任务通知，请更新 CodexHost。',
     'Update CodexHost to enable activity notifications.',
@@ -102,8 +102,8 @@ export const text = {
     'Imported. Choose Custom under Event sounds.',
   ],
   audioError: [
-    '播放失败，请检查主机音频设备和 Windows PowerShell。',
-    'Playback failed. Check Windows PowerShell and the host audio device.',
+    '播放失败，请检查主机的音频输出和系统播放器。',
+    'Playback failed. Check the host’s audio output and system player.',
   ],
   busy: ['还有提示音正在播放，稍后再试。', 'Another chime is playing. Try again in a moment.'],
   played: ['试听结束', 'Preview finished'],

@@ -1,14 +1,14 @@
 # Task Chimes · 任务提示音
 
-把 CodexHost 窗口最小化，去做点别的。任务完成、需要审批、等你回答或运行失败时，Windows 电脑会播放不同的提示音。可以和宠物伙伴一起用，也可以单独用。
+把 CodexHost 窗口最小化，去做点别的。任务完成、需要审批、等你回答或运行失败时，Windows 电脑或 Mac 会播放不同的提示音。可以和宠物伙伴一起用，也可以单独用。
 
 ## 安装与试听
 
-1. 在运行 CodexHost 的 Windows 电脑上打开「插件」工作区，选择「导入」，选中 `task-chimes-0.3.0.zip`。无需解压。
+1. 在运行 CodexHost 的 Windows 或 macOS 电脑上打开「插件」工作区，选择「导入」，选中 `task-chimes-0.4.0.zip`。无需解压。
 2. 在「已安装」中找到「任务提示音」，确认已启用，点击「打开页面」。
-3. 先把音量调低，点「任务完成」右边的播放键，再点一次可以停止试听。如果你从另一台电脑或手机打开设置，声音仍从运行 CodexHost 的 Windows 主机播放。
+3. 先把音量调低，点「任务完成」右边的播放键，再点一次可以停止试听。如果你从另一台电脑或手机打开设置，声音仍从运行 CodexHost 的主机播放。
 
-需要支持 `ctx.activity.read()` 的 CodexHost 版本。目标环境为 Windows 10 或 11，使用系统自带的 Windows PowerShell 5.1 和 .NET `System.Media.SoundPlayer`。插件不修改系统音量、通知开关或其他插件。请确保播放设备和应用混音器没有静音。
+需要支持 `ctx.activity.read()` 的 CodexHost 版本。Windows 10 和 11 使用系统自带的 Windows PowerShell 5.1 和 .NET `System.Media.SoundPlayer`，macOS 使用系统自带的 `/usr/bin/afplay`。其他主机系统暂不支持。插件不修改系统音量、通知开关或其他插件。请确保主机音频输出没有静音。
 
 ## 刚才是哪条会话响了？
 
@@ -52,13 +52,13 @@
 
 插件只使用 CodexHost 的公开扩展接口。活动摘要可能包含会话名和项目信息，插件用通知类型、编号与会话 ID 做判断，在最近提醒中显示匹配的标题和智能体名称。可选的前端入口传递子会话 ID 和聚焦会话 ID，对话正文、提示词和命令输出均不读取。最近提醒和会话标识仅保存在插件内存里，重启插件后清空。偏好设置和导入的 PCM 音频保存在当前 Host 的插件数据目录。远程导入时，音频样本通过 CodexHost 传到主机。
 
-插件自身不发起网络请求。`backend/windows.mjs` 使用 `node:child_process` 启动固定路径的 Windows PowerShell，播放命令为固定文本。后台在内存中把音频样本封装成 WAV，经标准输入传给播放器。不会执行用户指定的命令，不传入原文件路径。停用时回收计时器与播放进程。
+插件自身不发起网络请求。后台按主机系统选择播放器，先在内存中按设定音量生成 PCM WAV。两个播放器都用 `node:child_process` 启动固定路径的程序。Windows 上，`backend/windows.mjs` 通过标准输入将 WAV 传给执行固定命令的 Windows PowerShell。macOS 上，`backend/macos.mjs` 每次在独立的私有临时目录写入 WAV，直接调用 `/usr/bin/afplay`，不经过 shell。正常结束、停止、失败或播放超时（7.5 秒）后，插件会清理该目录和文件。不会执行用户指定的命令，不传入原文件路径。停用时回收计时器与播放进程。
 
 八段内置声音用 [Surge XT](https://surge-synth-team.org/surge-xt/faq/) 独立制作。音频样本随插件离线提供，无需安装合成器。
 
 ## English
 
-Task Chimes is a Windows host extension for CodexHost. Import the ZIP from Plugins, check that the extension is enabled, open its page and preview a chime at low volume. Sounds play on the Windows host even if settings are opened from another device. Pet Companion is optional.
+Task Chimes supports CodexHost on Windows 10/11 and macOS only. Import `task-chimes-0.4.0.zip` from Plugins, check that the extension is enabled, open its page and preview a chime at low volume. Sounds play on the computer running CodexHost even if settings are opened from another device. Pet Companion is optional.
 
 Clear is the default sound style at 70% volume. Try Soft for headphones. Each style has a different chime for each event. Changing styles preserves muted alerts and custom assignments. Import one 0.05–3 second integer PCM WAV up to 4 MB to add a source menu beside each event. Turning an alert off and on preserves its source. Removing the clip returns its events to the current style. On upgrade, legacy built-in tones use Clear.
 
@@ -66,7 +66,7 @@ The latest alert card shows up to five batches of successfully played notificati
 
 Smart mode skips successful completions from known children. All events includes child threads. Completions plays successes only. Quiet hours follow the host clock. Manual previews still work when paused or in quiet hours.
 
-The backend polls the bounded activity snapshot approximately every 650 ms. Very fast transitions, restarts, sleep and disconnections can skip events. It reads no conversation content, makes no outbound network requests and keeps task identifiers in memory only. Preferences and imported PCM samples stay on the host. A fixed Windows PowerShell command reads generated WAV bytes from standard input and calls .NET SoundPlayer. Audio is not synchronized to the exact frame of a pet card.
+The backend polls the bounded activity snapshot approximately every 650 ms. Very fast transitions, restarts, sleep and disconnections can skip events. It reads no conversation content, makes no outbound network requests and keeps task identifiers in memory only. Preferences and imported PCM samples stay on the host. Both players use the same volume-adjusted PCM WAV. On Windows, a fixed PowerShell command reads it from standard input and calls .NET SoundPlayer. On macOS, the plugin writes it to a private temporary directory and runs `/usr/bin/afplay` directly without a shell. It removes the file and directory after playback, cancellation, failure or a 7.5-second playback timeout. Audio is not synchronized to the exact frame of a pet card.
 
 ## Build and test
 
@@ -78,4 +78,4 @@ node scripts/icon.mjs
 python scripts/package.py
 ```
 
-The ZIP, icon and checksum are written to `dist/0.3.0/`. For optional interaction tests, run `node --test tests/page.dom.mjs` with `jsdom` available to Node. This independent community project uses the MIT license. The eight original sounds were made with [Surge XT](https://surge-synth-team.org/surge-xt/faq/). `backend/sounds.json` stores the mono 22050 Hz PCM16 samples as Base64. `tests/sounds.json` pins the SHA-256 of each master WAV, the PCM payload and the default 70% playback. The synthesizer is only needed for sound design.
+The ZIP, icon and checksum are written to `dist/0.4.0/`. For optional interaction tests, run `node --test tests/page.dom.mjs` with `jsdom` available to Node. This independent community project uses the MIT license. The eight original sounds were made with [Surge XT](https://surge-synth-team.org/surge-xt/faq/). `backend/sounds.json` stores the mono 22050 Hz PCM16 samples as Base64. `tests/sounds.json` pins the SHA-256 of each master WAV, the PCM payload and the default 70% playback. The synthesizer is only needed for sound design.

@@ -13,8 +13,15 @@ import { Cursor, Views, eligible, prioritize } from './events.mjs';
 import { decodeClip, renderWav } from './audio.mjs';
 import { Recent, entry } from './recent.mjs';
 import { windowsPlayer } from './windows.mjs';
+import { macosPlayer } from './macos.mjs';
 
-export const activate = (ctx) => start(ctx, windowsPlayer());
+export function hostPlayer(platform = process.platform) {
+  if (platform === 'darwin') return macosPlayer();
+  if (platform === 'win32') return windowsPlayer();
+  return { supported: false, stop() {}, play: async () => false };
+}
+
+export const activate = (ctx) => start(ctx, hostPlayer());
 
 export async function start(ctx, player, interval = 650) {
   const cursor = new Cursor(),
@@ -67,9 +74,14 @@ export async function start(ctx, player, interval = 650) {
     active.cancelled = true;
     player.stop();
   }
-  async function play(kind, preview, batch) {
+  function play(kind, preview, batch) {
     const job = { preview, cancelled: false };
     active = job;
+    job.done = run(job, kind, batch);
+    return job.done;
+  }
+  async function run(job, kind, batch) {
+    const { preview } = job;
     const history = recent;
     const at = Date.now();
     let ok = false;
@@ -216,9 +228,7 @@ export async function start(ctx, player, interval = 650) {
     if (stopped || pending.length || active) return 'busy';
     if (kind === 'custom' && !clip) return 'missing';
     if (prefs[kind] === 'off' || !prefs.volume) return 'silent';
-    const done = play(kind, input);
-    if (active) active.done = done;
-    return done;
+    return play(kind, input);
   });
   ctx.handle('importClip', (input) =>
     serial(async () => {
@@ -255,8 +265,9 @@ export async function start(ctx, player, interval = 650) {
     clearTimeout(timer);
     clearQueue();
     replacement = undefined;
+    const done = active?.done;
     if (active) cancelActive();
     else player.stop();
-    await changes;
+    await Promise.all([changes, done]);
   };
 }

@@ -24,7 +24,8 @@ for tone in tones:
     samples = base64.b64decode(bank[style][event], validate=True)
     assert hashlib.sha256(samples).hexdigest() == locked[tone]['pcm'], tone
 files = ['manifest.json', 'README.md', 'LICENSE', 'backend/index.mjs', 'backend/audio.mjs',
-         'backend/events.mjs', 'backend/recent.mjs', 'backend/windows.mjs', 'shared/options.mjs', 'web/index.mjs',
+         'backend/events.mjs', 'backend/recent.mjs', 'backend/windows.mjs', 'backend/macos.mjs',
+         'shared/options.mjs', 'web/index.mjs',
          'desktop/index.js', 'page/index.mjs', 'page/recent.mjs', 'page/labels.mjs', 'page/wav.mjs', 'page/style.css',
          'backend/sounds.json', *assets]
 DIST.mkdir(parents=True, exist_ok=True)
@@ -42,7 +43,7 @@ for name in files:
         assert not re.search(r'\beval\s*\(|\bnew\s+Function\b', source), name
         if re.search(r'\bchild_process\b', source):
             exemptions.append(name)
-assert exemptions == ['backend/windows.mjs'], exemptions
+assert exemptions == ['backend/windows.mjs', 'backend/macos.mjs'], exemptions
 with zipfile.ZipFile(archive, 'w') as z:
     for name in sorted(files):
         entry = zipfile.ZipInfo(name, (2026, 1, 1, 0, 0, 0))
@@ -52,6 +53,6 @@ with zipfile.ZipFile(archive) as z:
     assert z.testzip() is None and set(z.namelist()) == set(files)
     assert all(z.read(name) == (ROOT / name).read_bytes() for name in files)
 checksum = hashlib.sha256(archive.read_bytes()).hexdigest()
-(DIST / (archive.name + '.sha256')).write_text(f'{checksum}  {archive.name}\n', encoding='ascii')
+(DIST / (archive.name + '.sha256')).write_bytes(f'{checksum}  {archive.name}\n'.encode('ascii'))
 print(archive.name, archive.stat().st_size, 'bytes', checksum)
 print('Registry manual review required for', ', '.join(exemptions))

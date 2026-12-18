@@ -5,6 +5,7 @@ export function activate(api) {
   let active,
     children = [],
     tree = false,
+    complete = false,
     dirty = true,
     stopped = false,
     timer,
@@ -20,7 +21,7 @@ export function activate(api) {
       typeof active?.id === 'string'
         ? active.id
         : '';
-    const payload = { id, focus, tree, ...(dirty ? { children } : {}) };
+    const payload = { id, focus, tree, complete, ...(dirty ? { children } : {}) };
     const ticket = ++seq,
       current = children;
     Promise.resolve()
@@ -44,6 +45,12 @@ export function activate(api) {
   try {
     cleanup.push(
       api.threads?.watchTree?.((state) => {
+        const valid =
+          state?.truncated === false &&
+          !!state.parents &&
+          typeof state.parents === 'object' &&
+          !Array.isArray(state.parents) &&
+          Object.keys(state.parents).length <= 5000;
         const next = Object.entries(state?.parents ?? {})
           .filter(
             ([key, parent]) =>
@@ -51,7 +58,15 @@ export function activate(api) {
           )
           .slice(0, 5000)
           .map(([key]) => key);
-        if (tree && children.length === next.length && next.every((v, i) => v === children[i])) return;
+        const nextComplete = valid && next.length === Object.keys(state.parents).length;
+        if (
+          nextComplete === complete &&
+          tree &&
+          children.length === next.length &&
+          next.every((v, i) => v === children[i])
+        )
+          return;
+        complete = nextComplete;
         children = next;
         tree = true;
         dirty = true;

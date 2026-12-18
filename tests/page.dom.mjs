@@ -184,9 +184,7 @@ test('desktop shell displays safe titles, resolves only the right alert and keep
 test('remote page never asks for titles or offers host navigation', async (t) => {
   const h = await setup(t, true);
   await h.notify();
-  assert.ok(
-    h.calls.filter(([k]) => k === 'status').every(([, input]) => input.includeTitles === false),
-  );
+  assert.ok(h.calls.filter(([k]) => k === 'status').every(([, input]) => input.includeTitles === false));
   assert.equal(h.$('.tc-recent strong').textContent, '任务完成');
   assert.equal(h.$('[data-open]'), null);
   assert.equal(h.$('[data-pref="hideTitles"]'), null);
@@ -291,4 +289,19 @@ test('large histories render on demand, keep all items reachable and drop old ti
   update([], false);
   assert.ok(pane.hidden);
   assert.equal(size(), 0);
+});
+
+test('strict control confirms a local root and exposes missing tree risk', async (t) => {
+  const h = await setup(t);
+  h.click('[data-mode=strict]');
+  await until(() => h.prefs.mode === 'strict');
+  assert.equal(h.$('.tc-roots').hidden, false);
+  const url = 'thread://00000000-0000-4000-8000-000000000001?hostId=local';
+  h.change('.tc-roots textarea', url, 'input');
+  h.click('[data-action=roots]');
+  await until(() => h.prefs.rootLinks === url);
+  assert.ok(h.$('.tc-roots small').textContent);
+  h.click('[data-mode=smart]');
+  await until(() => h.prefs.mode === 'smart');
+  assert.equal(h.plays.length, 0);
 });

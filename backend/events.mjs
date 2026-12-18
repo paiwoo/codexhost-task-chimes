@@ -1,11 +1,13 @@
 import { EVENTS, quietNow } from '../shared/options.mjs';
 
 // Activity is a bounded snapshot. Never replay the backlog at activation or after a Host restart.
+import { confirmed, identity } from '../shared/roots.mjs';
 export class Cursor {
   epoch = '';
   revision = -1;
   seen = new Set();
-  read(snapshot) {
+  grouped = new Set();
+  read(snapshot, strict = false) {
     const { epoch, revision, notifications } = snapshot ?? {};
     if (
       typeof epoch !== 'string' ||
@@ -18,7 +20,10 @@ export class Cursor {
     }
     const first = this.epoch !== epoch;
     if (!first && revision <= this.revision) return [];
-    if (first) this.seen.clear();
+    if (first) {
+      this.seen.clear();
+      this.grouped.clear();
+    }
     const result = [];
     for (const n of notifications) {
       if (
@@ -35,7 +40,10 @@ export class Cursor {
         continue;
       if (!first && n.revision <= this.revision) continue;
       const id = JSON.stringify([n.threadId, n.kind, n.key]);
-      if (this.seen.has(id)) continue;
+      const group = identity(n);
+      if (this.seen.has(id) || (strict && this.grouped.has(group))) continue;
+      this.grouped.add(group);
+      if (this.grouped.size > 2048) this.grouped.delete(this.grouped.values().next().value);
       if (!first) result.push(n);
       this.seen.add(id);
       if (this.seen.size > 2048) this.seen.delete(this.seen.values().next().value);
@@ -68,6 +76,7 @@ export class Views {
       children: children ? new Set(children) : prev.children,
       focus,
       tree: input.tree === true,
+      complete: input.complete === true,
       at: now,
     });
     return true;
@@ -83,12 +92,25 @@ export class Views {
       if (client.focus && now - client.at < 25000) focused.add(client.focus);
       for (const key of client.children) children.add(key);
     }
-    return { children, focused };
+    const clients = [...this.clients.values()].filter((c) => c.tree);
+    return { children, focused, ready: clients.length > 0 && clients.every((c) => c.complete) };
   }
 }
 
 export function eligible(event, prefs, views, date) {
+  if (
+    event.session?.source?.subAgent ||
+    event.session?.source?.subagent ||
+    event.session?.isSubagent ||
+    event.session?.isSubAgent
+  )
+    return false;
   if (!prefs.enabled || !prefs.volume || quietNow(prefs, date) || prefs[event.kind] === 'off')
+    return false;
+  if (
+    prefs.mode === 'strict' &&
+    !confirmed(event.threadId, prefs.rootLinks, views.ready, views.children, event.session)
+  )
     return false;
   if (event.kind !== 'completed') return prefs.mode !== 'complete';
   if (prefs.mode === 'smart' && views.children.has(event.threadId)) return false;

@@ -705,3 +705,27 @@
     transform: none;
   }
 }
+
+.tc .tc-mode .tc-options {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+.tc .tc-roots textarea {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 1px solid currentColor;
+  border-radius: 8px;
+  padding: 8px;
+  margin: 8px 0;
+}
+.tc .tc-roots small {
+  display: block;
+}
+.tc .tc-roots button {
+  padding: 8px 12px;
+  color: var(--teal);
+}

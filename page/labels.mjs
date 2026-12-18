@@ -25,6 +25,15 @@ export const text = {
   question: ['等待回答', 'Question asked'],
   custom: ['自定义', 'Custom'],
   mode: ['提醒模式', 'Mode'],
+  strict: ['严格一级', 'Roots only'],
+  evidenceHint: ['本机已过滤原生子智能体。未核实的 Codex 会话和缺少明细的提醒也会静默。','Local filtering is active. Native subagents, unverified Codex sessions and events without session details are muted.'],
+  strictHint: [
+    '只响你确认的本机一级会话。未知、子级、树不完整时静默，可能漏报。',
+    'Only confirmed local roots. Children and unknown or incomplete trees stay silent. Alerts may be missed.',
+  ],
+  rootOff: ['未收到完整会话树，严格模式静默。', 'No complete session tree. Strict mode is silent.'],
+  roots: ['粘贴已确认的一级会话链接，每行一个', 'Confirmed local root links, one per line'],
+  confirmRoots: ['确认并保存', 'Confirm and save'],
   smart: ['智能', 'Smart'],
   all: ['全部', 'All events'],
   complete: ['仅完成', 'Completions'],
@@ -64,10 +73,7 @@ export const text = {
   to: ['至', 'to'],
   sameTime: ['开始和结束时间不能相同。', 'Start and end times must differ.'],
   local: ['自定义声音', 'Custom sound'],
-  format: [
-    '选择 0.05 至 3 秒的 PCM WAV，最多 4 MB。',
-    'Choose a 0.05–3 second PCM WAV, up to 4 MB.',
-  ],
+  format: ['选择 0.05 至 3 秒的 PCM WAV，最多 4 MB。', 'Choose a 0.05–3 second PCM WAV, up to 4 MB.'],
   transfer: [
     '音频保存在主机上。导入后，在上方为需要的提醒选择「自定义」。',
     'Audio stays on the host. After importing, choose Custom for any event. Changing style keeps Custom and Off selections.',
@@ -97,10 +103,7 @@ export const text = {
     'Choose a non-silent mono or stereo PCM WAV up to 3 seconds.',
   ],
   success: ['已保存', 'Saved'],
-  imported: [
-    '已导入。请在提醒事件中选用「自定义」。',
-    'Imported. Choose Custom under Event sounds.',
-  ],
+  imported: ['已导入。请在提醒事件中选用「自定义」。', 'Imported. Choose Custom under Event sounds.'],
   audioError: [
     '播放失败，请检查主机的音频输出和系统播放器。',
     'Playback failed. Check the host’s audio output and system player.',

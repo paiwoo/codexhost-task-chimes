@@ -6,7 +6,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Cursor, Views, eligible, prioritize } from '../backend/events.mjs';
-import { preferences, quietNow, DEFAULTS, EVENTS, STYLES, MAX_SAMPLES } from '../shared/options.mjs';
+import {
+  preferences,
+  quietNow,
+  DEFAULTS,
+  EVENTS,
+  STYLES,
+  MAX_SAMPLES,
+} from '../shared/options.mjs';
 import { renderWav, decodeClip } from '../backend/audio.mjs';
 import { start } from '../backend/index.mjs';
 import { convertWav } from '../page/wav.mjs';
@@ -17,7 +24,11 @@ const item = (revision, kind = 'completed', threadId = 'main', key = `turn-${rev
   threadId,
   key,
 });
-const snapshot = (revision, notifications = [], epoch = 'live') => ({ revision, notifications, epoch });
+const snapshot = (revision, notifications = [], epoch = 'live') => ({
+  revision,
+  notifications,
+  epoch,
+});
 const data = (b) => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
 
 test('first snapshot and host restart ignore history, even after an empty startup', () => {
@@ -52,8 +63,13 @@ test('filters only known child successes, leaves requests and failures audible',
   views.update({ id: 'left', children: ['child'], focus: 'main' }, 100);
   const context = views.state(101);
   for (const kind of EVENTS)
-    assert.equal(eligible(item(1, kind, 'child'), DEFAULTS, context, new Date()), kind !== 'completed');
-  assert.ok(eligible(item(1, 'completed', 'child'), { ...DEFAULTS, mode: 'all' }, context, new Date()));
+    assert.equal(
+      eligible(item(1, kind, 'child'), DEFAULTS, context, new Date()),
+      kind !== 'completed',
+    );
+  assert.ok(
+    eligible(item(1, 'completed', 'child'), { ...DEFAULTS, mode: 'all' }, context, new Date()),
+  );
   assert.ok(eligible(item(2), DEFAULTS, context, new Date()));
   assert.ok(!eligible(item(2), { ...DEFAULTS, muteFocused: true }, context, new Date()));
   assert.ok(!eligible(item(1, 'approval'), { ...DEFAULTS, mode: 'complete' }, context, new Date()));
@@ -91,48 +107,65 @@ test('batch priority includes requests and failures', () => {
 });
 test('the two palettes reproduce all eight original previews at the default volume', async () => {
   const locked = JSON.parse(await readFile(new URL('sounds.json', import.meta.url), 'utf8'));
-  const bank = JSON.parse(await readFile(new URL('../backend/sounds.json', import.meta.url), 'utf8'));
+  const bank = JSON.parse(
+    await readFile(new URL('../backend/sounds.json', import.meta.url), 'utf8'),
+  );
   const hash = (b) => createHash('sha256').update(b).digest('hex');
   const seen = new Set();
-  for (const style of STYLES) for (const kind of EVENTS) {
-    const key = `${style}/${kind}`;
-    const pcm = decodeClip(bank[style][kind]);
-    const preview = renderWav(kind, DEFAULTS.volume, null, style);
-    const raw = Buffer.concat([preview.subarray(0, 44), pcm]);
-    raw.writeUInt32LE(raw.length - 8, 4);
-    raw.writeUInt32LE(pcm.length, 40);
-    assert.equal(hash(pcm), locked[key].pcm);
-    assert.equal(hash(raw), locked[key].source);
-    assert.equal(hash(preview), locked[key].playback70);
-    assert.deepEqual(renderWav('custom', 70, decodeClip(convertWav(data(raw)))), preview);
-    seen.add(hash(preview));
-    const wav = renderWav(kind, 100, null, style),
-      quiet = renderWav(kind, 25, null, style);
-    assert.equal(wav.toString('ascii', 0, 4), 'RIFF');
-    assert.equal(wav.readUInt32LE(4), wav.length - 8);
-    assert.equal(wav.readUInt32LE(40), wav.length - 44);
-    assert.equal(wav.readUInt32LE(24), 22050);
-    assert.ok(!wav.subarray(44, 7000).some(Boolean));
-    assert.ok(!wav.subarray(-100).some(Boolean));
-    let peak = 0;
-    for (let i = 44; i < wav.length; i += 2) {
-      const sample = wav.readInt16LE(i);
-      peak = Math.max(peak, Math.abs(sample));
-      assert.ok(Math.abs(quiet.readInt16LE(i) - sample / 4) < 1);
+  for (const style of STYLES)
+    for (const kind of EVENTS) {
+      const key = `${style}/${kind}`;
+      const pcm = decodeClip(bank[style][kind]);
+      const preview = renderWav(kind, DEFAULTS.volume, null, style);
+      const raw = Buffer.concat([preview.subarray(0, 44), pcm]);
+      raw.writeUInt32LE(raw.length - 8, 4);
+      raw.writeUInt32LE(pcm.length, 40);
+      assert.equal(hash(pcm), locked[key].pcm);
+      assert.equal(hash(raw), locked[key].source);
+      assert.equal(hash(preview), locked[key].playback70);
+      assert.deepEqual(renderWav('custom', 70, decodeClip(convertWav(data(raw)))), preview);
+      seen.add(hash(preview));
+      const wav = renderWav(kind, 100, null, style),
+        quiet = renderWav(kind, 25, null, style);
+      assert.equal(wav.toString('ascii', 0, 4), 'RIFF');
+      assert.equal(wav.readUInt32LE(4), wav.length - 8);
+      assert.equal(wav.readUInt32LE(40), wav.length - 44);
+      assert.equal(wav.readUInt32LE(24), 22050);
+      assert.ok(!wav.subarray(44, 7000).some(Boolean));
+      assert.ok(!wav.subarray(-100).some(Boolean));
+      let peak = 0;
+      for (let i = 44; i < wav.length; i += 2) {
+        const sample = wav.readInt16LE(i);
+        peak = Math.max(peak, Math.abs(sample));
+        assert.ok(Math.abs(quiet.readInt16LE(i) - sample / 4) < 1);
+      }
+      assert.ok(peak > 8000 && peak < 32000);
     }
-    assert.ok(peak > 8000 && peak < 32000);
-  }
   assert.equal(seen.size, 8);
   assert.ok(!renderWav('failed', 0).subarray(44).some(Boolean));
   assert.throws(() => renderWav('completed', 70, null, 'unknown'));
   assert.throws(() => renderWav('bloom', 70));
 });
 test('legacy settings retain volume, schedule, custom assignments and muted events', () => {
-  const old = { completed: 'bloom', failed: 'off', question: 'custom', approval: 'glass',
-    quiet: true, from: '00:30', volume: 35 };
-  assert.deepEqual(preferences(old), { ...DEFAULTS, style: 'clear', failed: 'off', question: 'custom',
-    quiet: true, from: '00:30', volume: 35 });
-  assert.equal(preferences({style: 'unknown'}).style, 'clear');
+  const old = {
+    completed: 'bloom',
+    failed: 'off',
+    question: 'custom',
+    approval: 'glass',
+    quiet: true,
+    from: '00:30',
+    volume: 35,
+  };
+  assert.deepEqual(preferences(old), {
+    ...DEFAULTS,
+    style: 'clear',
+    failed: 'off',
+    question: 'custom',
+    quiet: true,
+    from: '00:30',
+    volume: 35,
+  });
+  assert.equal(preferences({ style: 'unknown' }).style, 'clear');
 });
 test('custom PCM round trip, stereo conversion and malformed files', () => {
   const wav = renderWav('approval', 80),
@@ -273,7 +306,7 @@ test('all event previews and background notifications follow the selected style'
       const before = h.plays.length;
       revision++;
       h.set(snapshot(revision, [item(revision, kind)]));
-      for (let i=0; i<50 && h.plays.length===before; i++) await delay(10);
+      for (let i = 0; i < 50 && h.plays.length === before; i++) await delay(10);
       assert.equal(h.plays.length, before + 1);
       assert.deepEqual(h.plays.at(-1), preview);
       assert.equal(h.call('status').last.manual, false);
@@ -288,13 +321,13 @@ test('style changes preserve custom and off, removal returns to the active palet
   await h.call('change', { style: 'soft' });
   await h.restart();
   assert.equal(h.call('status').prefs.style, 'soft');
-  assert.equal(await h.call('preview', {kind:'approval'}), 'silent');
-  assert.equal(await h.call('preview', {kind:'completed'}), 'played');
+  assert.equal(await h.call('preview', { kind: 'approval' }), 'silent');
+  assert.equal(await h.call('preview', { kind: 'completed' }), 'played');
   assert.deepEqual(h.plays[0], renderWav('custom', 70, decodeClip(pcm)));
   const next = await h.call('removeClip');
   assert.equal(next.prefs.completed, 'builtin');
   assert.equal(next.prefs.approval, 'off');
-  assert.equal(await h.call('preview', {kind:'completed'}), 'played');
+  assert.equal(await h.call('preview', { kind: 'completed' }), 'played');
   assert.deepEqual(h.plays[1], renderWav('completed', 70, null, 'soft'));
   assert.deepEqual((await h.call('reset')).prefs, DEFAULTS);
 });
@@ -326,21 +359,120 @@ test('private clip persistence, preview, reset, removal and rejected preference 
   assert.deepEqual(await readdir(h.dataDir), []);
 });
 
-
-test('muted custom event returns to its own clip after restart, removal clears its remembered choice',async(t)=>{
-  const h=await setup(t);
-  const pcm=convertWav(data(renderWav('question',30)));
-  const {clipSeconds}=await h.call('importClip',{pcm});
-  assert.equal(clipSeconds,decodeClip(pcm).length/44100);
-  assert.equal(await h.call('preview',{kind:'custom'}),'played');
-  await h.call('change',{completed:'custom'});
-  await h.call('change',{completed:'off'});
+test('muted custom event returns to its own clip after restart, removal clears its remembered choice', async (t) => {
+  const h = await setup(t);
+  const pcm = convertWav(data(renderWav('question', 30)));
+  const { clipSeconds } = await h.call('importClip', { pcm });
+  assert.equal(clipSeconds, decodeClip(pcm).length / 44100);
+  assert.equal(await h.call('preview', { kind: 'custom' }), 'played');
+  await h.call('change', { completed: 'custom' });
+  await h.call('change', { completed: 'off' });
   await h.restart();
-  assert.deepEqual(h.call('status').prefs.customWhenOff,['completed']);
-  assert.equal(await h.call('preview',{kind:'completed'}),'silent');
-  const {prefs}=await h.call('removeClip');
-  assert.deepEqual(prefs.customWhenOff,[]);
-  assert.equal(prefs.completed,'off');
-  assert.equal(await h.call('preview',{kind:'custom'}),'missing');
-  await assert.rejects(h.call('change',{customWhenOff:['completed']}));
+  assert.deepEqual(h.call('status').prefs.customWhenOff, ['completed']);
+  assert.equal(await h.call('preview', { kind: 'completed' }), 'silent');
+  const { prefs } = await h.call('removeClip');
+  assert.deepEqual(prefs.customWhenOff, []);
+  assert.equal(prefs.completed, 'off');
+  assert.equal(await h.call('preview', { kind: 'custom' }), 'missing');
+  await assert.rejects(h.call('change', { customWhenOff: ['completed'] }));
+});
+
+const rootId = '00000000-0000-4000-8000-000000000001';
+const childId = rootId.slice(0, -1) + '2',
+  grandId = rootId.slice(0, -1) + '3';
+const strict = {
+  ...DEFAULTS,
+  mode: 'strict',
+  rootLinks: [rootId, childId, grandId].map((id) => 'thread://' + id + '?hostId=local').join(' '),
+};
+for (const kind of EVENTS)
+  test('strict scope ' + kind, () => {
+    const v = new Views();
+    const notify = (id, at = 10, session) =>
+      eligible({ ...item(2, kind, id), session }, strict, v.state(at), new Date());
+    assert.equal(notify(rootId), false);
+    v.update({ id: 'a', tree: true, complete: false, children: [], focus: '' }, 10);
+    assert.equal(notify(rootId), false);
+    v.update({ id: 'a', tree: true, complete: true, children: [childId, grandId], focus: '' }, 10);
+    assert.ok(notify(rootId));
+    assert.ok(!notify('unknown'));
+    assert.ok(!notify(childId));
+    assert.ok(!notify(grandId));
+    assert.ok(!notify(rootId, 10, { source: { subAgent: { thread_spawn: {} } } }));
+    assert.ok(!notify(rootId, 10, { parentThreadId: childId }));
+    assert.ok(!notify(rootId, 91000));
+  });
+test('strict replay: one terminal signal, distinct later turn, no child or delayed backlog', async (t) => {
+  const h = await setup(t, { ...strict, merge: false });
+  await delay(45);
+  h.call('view', {
+    id: 'main',
+    focus: '',
+    tree: true,
+    complete: true,
+    children: [childId, grandId],
+  });
+  h.set(
+    snapshot(6, [
+      item(2, 'completed', rootId, 'one'),
+      item(3, 'failed', rootId, 'one'),
+      item(4, 'failed', childId),
+      item(5, 'approval', grandId),
+      item(6, 'question', 'unknown'),
+    ]),
+  );
+  await delay(70);
+  assert.equal(h.plays.length, 1);
+  h.set(snapshot(8, [item(7, 'completed', rootId, 'one'), item(8, 'failed', rootId, 'two')]));
+  await delay(65);
+  assert.equal(h.plays.length, 2);
+  await assert.rejects(h.call('change', { rootLinks: 'thread://' + rootId + '?hostId=remote' }));
+});
+
+test('native identity blocks every event even outside strict mode', () => {
+  for (const mode of ['smart', 'all', 'complete', 'strict'])
+    for (const kind of EVENTS) {
+      const ev = { ...item(2, kind), session: { source: { subAgent: { thread_spawn: {} } } } };
+      assert.equal(eligible(ev, preferences({ mode }), new Views().state(), new Date()), false);
+    }
+});
+test('local evidence drops orphan native children and unverified Codex events but allows an ordinary completion', async (t) => {
+  const h = await setup(t, { merge: false });
+  await h.stop();
+  const { writeFile } = await import('node:fs/promises');
+  const hash = (id) => createHash('sha256').update(id).digest('hex');
+  await writeFile(
+    join(h.dataDir, 'native-visibility-v1.json'),
+    JSON.stringify({ requireEvidence: true, ordinary: [hash('main')], children: [hash('bad')] }),
+  );
+  await h.restart();
+  await delay(40);
+  const sessions = ['main', 'bad', 'new'].map((threadId) => ({
+    threadId,
+    harness: { id: 'codex' },
+  }));
+  h.set({
+    ...snapshot(6, [
+      item(2, 'completed', 'bad'),
+      item(3, 'completed', 'new'),
+      item(4, 'failed', 'missing'),
+      item(5, 'approval', 'bad'),
+      item(6, 'question', 'bad'),
+    ]),
+    sessions,
+  });
+  await delay(60);
+  assert.equal(h.plays.length, 0);
+  h.set({ ...snapshot(7, [item(7)]), sessions });
+  await delay(60);
+  assert.equal(h.plays.length, 1);
+});
+test('late native identity cancels a queued completion before playback', async (t) => {
+  const h = await setup(t, { merge: true });
+  await delay(40);
+  h.set({ ...snapshot(2, [item(2)]), sessions: [{ threadId: 'main' }] });
+  await delay(45);
+  h.set({ ...snapshot(2, [item(2)]), sessions: [{ threadId: 'main', isSubagent: true }] });
+  await delay(300);
+  assert.equal(h.plays.length, 0);
 });

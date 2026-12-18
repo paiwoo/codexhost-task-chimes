@@ -3,6 +3,7 @@ define({
     if (!api.backend?.invoke || !api.threads?.watchTree) return;
     const id = `desktop-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     let children,
+      complete = false,
       dirty = true,
       timer,
       closed = false;
@@ -16,6 +17,7 @@ define({
             api.backend.invoke('view', {
               id,
               tree: true,
+              complete,
               focus: '',
               ...(dirty ? { children: current } : {}),
             }),
@@ -30,6 +32,12 @@ define({
         );
     };
     const off = api.threads.watchTree((snapshot) => {
+      const valid =
+        snapshot?.truncated === false &&
+        !!snapshot.parents &&
+        typeof snapshot.parents === 'object' &&
+        !Array.isArray(snapshot.parents) &&
+        Object.keys(snapshot.parents).length <= 5000;
       const next = Object.entries(snapshot?.parents ?? {})
         .filter(
           ([key, parent]) =>
@@ -37,7 +45,14 @@ define({
         )
         .slice(0, 5000)
         .map(([key]) => key);
-      if (next.length === children?.length && next.every((v, i) => v === children[i])) return;
+      const nextComplete = valid && next.length === Object.keys(snapshot.parents).length;
+      if (
+        nextComplete === complete &&
+        next.length === children?.length &&
+        next.every((v, i) => v === children[i])
+      )
+        return;
+      complete = nextComplete;
       children = next;
       dirty = true;
       if (!timer && !closed)

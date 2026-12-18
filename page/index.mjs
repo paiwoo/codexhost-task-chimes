@@ -54,8 +54,7 @@ export function mount(root, api) {
   function message(key, error = false) {
     if (ended || !$('.tc-message')) return;
     const area = $('.tc-message');
-    if (!error && (confirmation || (area.textContent && area.classList.contains('tc-warn'))))
-      return;
+    if (!error && (confirmation || (area.textContent && area.classList.contains('tc-warn')))) return;
     clearTimeout(messageTimer);
     area.textContent = t(key);
     area.classList.toggle('tc-warn', error);
@@ -79,8 +78,7 @@ export function mount(root, api) {
     confirmation = undefined;
     $('.tc-confirm').hidden = true;
     $('.tc-message').hidden = false;
-    const target =
-      confirmed && origin.dataset.action === 'remove' ? $('[data-action="pick"]') : origin;
+    const target = confirmed && origin.dataset.action === 'remove' ? $('[data-action="pick"]') : origin;
     target?.focus();
     if (confirmed) yes();
   }
@@ -117,7 +115,8 @@ export function mount(root, api) {
           <div class="tc-buttons">${player('custom')}<button type="button" data-action="pick"></button><button type="button" data-action="remove">${t('remove')}</button></div>
         </div>
       </details>
-      <div class="tc-row tc-mode"><b>${t('mode')}</b>${options('mode', ['smart', 'all', 'complete'])}<small></small></div>
+      <div class="tc-row tc-mode"><b>${t('mode')}</b>${options('mode', ['strict', 'smart', 'all', 'complete'])}<small></small></div>
+      <div class="tc-roots" hidden><label>${t('roots')}<textarea maxlength="8192" rows="3" placeholder="thread://…?hostId=local"></textarea></label><small></small><button type="button" data-action="roots">${t('confirmRoots')}</button></div>
       <details class="tc-other"><summary>${t('other')}<small>${t('otherHint')}</small></summary>
         ${row('merge', 'mergeHint')}${row('muteFocused', 'focusHint')}${row('quiet', 'quietHint')}
         <div class="tc-times" hidden><input type="time" aria-label="${t('from')}" data-pref="from"><span>${t('to')}</span><input type="time" aria-label="${t('until')}" data-pref="until"></div>
@@ -150,16 +149,14 @@ export function mount(root, api) {
   function update() {
     if (!state || ended || !$('.tc-level')) return;
     const { prefs: p, connection, supported, quiet, audioError, custom, damaged, watching } = state;
-    const none = EVENTS.every(
-      (k) => p[k] === 'off' || (p.mode === 'complete' && k !== 'completed'),
-    );
+    const none = EVENTS.every((k) => p[k] === 'off' || (p.mode === 'complete' && k !== 'completed'));
     const badge = !supported
       ? 'unsupported'
       : connection === 'unavailable'
         ? 'unavailable'
         : !p.enabled
           ? 'paused'
-          : !p.volume || none
+          : !p.volume || none || (p.mode === 'strict' && (!state.rootReady || !p.rootLinks))
             ? 'silent'
             : quiet
               ? 'quietNow'
@@ -195,9 +192,7 @@ export function mount(root, api) {
       const key = button.dataset.play,
         current = preview?.kind === key;
       const inactive =
-        key === 'custom'
-          ? !custom
-          : p[key] === 'off' || (p.mode === 'complete' && key !== 'completed');
+        key === 'custom' ? !custom : p[key] === 'off' || (p.mode === 'complete' && key !== 'completed');
       button.hidden = key === 'custom' && !custom;
       button.disabled = !current && (inactive || !supported || !p.volume);
       const hint = t(current ? 'stop' : 'test') + ' · ' + t(key);
@@ -217,9 +212,12 @@ export function mount(root, api) {
     each('[data-mode]', (button) =>
       button.setAttribute('aria-pressed', String(button.dataset.mode === p.mode)),
     );
-    $('.tc-mode small').textContent = t(
-      p.mode === 'smart' && !watching ? 'noTree' : p.mode + 'Hint',
-    );
+    $('.tc-mode small').textContent = [t(p.mode === 'smart' && !watching ? 'noTree' : p.mode + 'Hint'), state.evidenceOnly ? t('evidenceHint') : ''].filter(Boolean).join(' ');
+    const box = $('.tc-roots'),
+      field = box.querySelector('textarea');
+    box.hidden = p.mode !== 'strict';
+    if (!field.dataset.dirty) field.value = p.rootLinks || '';
+    box.querySelector('small').textContent = state.rootReady ? '' : t('rootOff');
     $('.tc-times').hidden = !p.quiet;
     $('.tc-local summary small').textContent = custom
       ? t('seconds').replace('{n}', state.clipSeconds.toFixed(2))
@@ -246,6 +244,8 @@ export function mount(root, api) {
       working--;
       if (ended || working) return;
       if (next) {
+        const field = $('.tc-roots textarea');
+        if (field && next.prefs.rootLinks === field.value.trim()) delete field.dataset.dirty;
         // Save responses omit titles. Retain the existing card until the next status snapshot.
         state = { ...next, recent: state.recent };
         update();
@@ -311,6 +311,11 @@ export function mount(root, api) {
     const btn = event.target.closest?.('button');
     if (!btn || btn.disabled) return;
     const { action, mode, play, style, open } = btn.dataset;
+    if (action === 'roots') {
+      const field = $('.tc-roots textarea');
+      save('change', { rootLinks: field.value.trim() });
+      return;
+    }
     if (open && local && !opening) {
       opening = true;
       btn.setAttribute('aria-busy', 'true');
@@ -372,11 +377,11 @@ export function mount(root, api) {
       return;
     }
     save('change', {
-      [key]:
-        el.type === 'checkbox' ? el.checked : el.type === 'range' ? Number(el.value) : el.value,
+      [key]: el.type === 'checkbox' ? el.checked : el.type === 'range' ? Number(el.value) : el.value,
     });
   }
   function input(event) {
+    if (event.target.tagName === 'TEXTAREA') event.target.dataset.dirty = '1';
     if (event.target.type === 'range') {
       deferred = event.target;
       volume(Number(deferred.value));

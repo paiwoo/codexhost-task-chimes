@@ -1,3 +1,4 @@
+import { roots } from './roots.mjs';
 export const EVENTS = ['completed', 'approval', 'question', 'failed'];
 export const STYLES = ['clear', 'soft'];
 export const SOUNDS = ['builtin', 'custom', 'off'];
@@ -8,6 +9,7 @@ export const DEFAULTS = Object.freeze({
   volume: 70,
   style: 'clear',
   mode: 'smart',
+  rootLinks: '',
   merge: true,
   muteFocused: false,
   hideTitles: false,
@@ -27,7 +29,15 @@ export function validSetting(key, value) {
   if (EVENTS.includes(key)) return SOUNDS.includes(value);
   if (key === 'style') return STYLES.includes(value);
   if (key === 'volume') return Number.isInteger(value) && value >= 0 && value <= 100;
-  if (key === 'mode') return ['smart', 'all', 'complete'].includes(value);
+  if (key === 'rootLinks') {
+    try {
+      roots(value);
+      return typeof value === 'string';
+    } catch {
+      return false;
+    }
+  }
+  if (key === 'mode') return ['strict', 'smart', 'all', 'complete'].includes(value);
   if (key === 'from' || key === 'until')
     return typeof value === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
   return typeof value === 'boolean';
@@ -41,9 +51,7 @@ export function preferences(raw = {}) {
   }
   result.customWhenOff = EVENTS.filter(
     (kind) =>
-      result[kind] === 'off' &&
-      Array.isArray(raw?.customWhenOff) &&
-      raw.customWhenOff.includes(kind),
+      result[kind] === 'off' && Array.isArray(raw?.customWhenOff) && raw.customWhenOff.includes(kind),
   );
   if (result.from === result.until) result.quiet = false;
   return result;

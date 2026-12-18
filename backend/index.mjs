@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFile, writeFile, rename, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
@@ -9,6 +10,7 @@ import {
   quietNow,
   validSetting,
 } from '../shared/options.mjs';
+import { roots } from '../shared/roots.mjs';
 import { Cursor, Views, eligible, prioritize } from './events.mjs';
 import { decodeClip, renderWav } from './audio.mjs';
 import { Recent, entry } from './recent.mjs';
@@ -27,6 +29,24 @@ export async function start(ctx, player, interval = 650) {
   const cursor = new Cursor(),
     views = new Views();
   let recent = new Recent(ctx.windows);
+  const denied = new Set();
+  const native = new Set();
+  const digest = (id) => createHash('sha256').update(id).digest('hex');
+  // Optional local evidence: no cross-plugin file access, thread names or history.
+  const evidence = await readFile(join(ctx.dataDir, 'native-visibility-v1.json'), 'utf8').then(
+    JSON.parse,
+    (e) => {
+      if (e.code !== 'ENOENT') throw e;
+      return null;
+    },
+  );
+  const excluded = new Set(evidence?.children ?? []);
+  const ordinary = new Set(evidence?.ordinary ?? []);
+  const authorized = new Set();
+  const permits = (id) =>
+    !native.has(id) &&
+    !excluded.has(digest(id)) &&
+    (!evidence?.requireEvidence || authorized.has(id));
   const file = join(ctx.dataDir, 'custom.pcm');
   let clip = null,
     damaged = false;
@@ -52,6 +72,8 @@ export async function start(ctx, player, interval = 650) {
     errors = 0;
   const status = (input) => ({
     prefs,
+    rootReady: views.state().ready,
+    evidenceOnly: evidence?.requireEvidence === true,
     version,
     supported: player.supported,
     connection,
@@ -107,8 +129,13 @@ export async function start(ctx, player, interval = 650) {
     if (stopped || active || mergeTimer || !pending.length) return;
     const now = new Date(),
       current = views.state(now.getTime());
+    if (prefs.mode === 'strict') for (const id of denied) current.children.add(id);
     pending = pending.filter(
-      (n) => now.getTime() - n.at < 15000 && eligible(n, prefs, current, now),
+      (n) =>
+        permits(n.threadId) &&
+        (!evidence?.requireEvidence || !current.children.has(n.threadId)) &&
+        now.getTime() - n.at < 15000 &&
+        eligible(n, prefs, current, now),
     );
     if (!pending.length) return;
     const batch = pending.splice(0, prefs.merge ? pending.length : 1);
@@ -129,22 +156,58 @@ export async function start(ctx, player, interval = 650) {
         clearQueue();
         cursor.epoch = '';
       }
-      const added = cursor.read(snapshot);
+      const added = cursor.read(snapshot, prefs.mode === 'strict');
       connection = 'listening';
       errors = 0;
       lastRead = now.getTime();
-      if (!added.length) return;
+      denied.clear();
+      authorized.clear();
+      const explicit = prefs.mode === 'strict' ? roots(prefs.rootLinks) : new Set();
       const view = views.state(lastRead);
       const sessions = new Map();
       if (Array.isArray(snapshot.sessions)) {
         for (const session of snapshot.sessions) {
-          if (session?.threadId) sessions.set(session.threadId, session);
+          if (typeof session?.threadId !== 'string' || !session.threadId) continue;
+          const id = session.threadId;
+          sessions.set(id, session);
+          if (
+            session.source?.subAgent ||
+            session.source?.subagent ||
+            session.isSubagent ||
+            session.isSubAgent
+          ) {
+            native.add(id);
+            if (native.size > 4096) native.delete(native.values().next().value);
+          }
+          if (
+            !session.parentThreadId &&
+            !session.isRemote &&
+            !view.children.has(id) &&
+            (ordinary.has(digest(id)) ||
+              explicit.has(id.toLowerCase()) ||
+              (session.harness?.id && session.harness.id !== 'codex'))
+          )
+            authorized.add(id);
+          if (
+            session?.parentThreadId ||
+            session?.source?.subAgent ||
+            session?.source?.subagent ||
+            session?.isSubagent ||
+            session?.isRemote
+          )
+            denied.add(session.threadId);
           if (session?.parentThreadId && session.parentThreadId !== session.threadId)
             view.children.add(session.threadId);
         }
       }
+      if (pending.length) pending = pending.filter((n) => permits(n.threadId));
+      if (!added.length) return;
+      if (prefs.mode === 'strict') for (const id of denied) view.children.add(id);
       for (const item of added) {
-        if (eligible(item, prefs, view, now))
+        if (
+          permits(item.threadId) &&
+          eligible({ ...item, session: sessions.get(item.threadId) }, prefs, view, now)
+        )
           pending.push(entry(item, sessions.get(item.threadId), lastRead));
       }
       pending = pending.slice(-128);
@@ -168,6 +231,7 @@ export async function start(ctx, player, interval = 650) {
   }
   async function save(next) {
     await ctx.writeSettings(next);
+    if (next.mode !== prefs.mode || next.rootLinks !== prefs.rootLinks) clearQueue();
     prefs = next;
     version++;
     if (!prefs.enabled || !prefs.volume || quietNow(prefs, new Date())) {

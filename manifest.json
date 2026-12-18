@@ -1,11 +1,14 @@
 {
   "manifestVersion": 2,
   "id": "task-chimes",
-  "version": "0.4.0",
-  "name": { "en": "Task Chimes", "zh-CN": "任务提示音" },
+  "version": "0.5.1",
+  "name": {
+    "en": "Task Chimes",
+    "zh-CN": "任务提示音"
+  },
   "description": {
-    "en": "Hear a chime on your Windows or macOS host when a turn finishes, fails or needs your approval or answer. Works with Pet Companion or on its own.",
-    "zh-CN": "任务完成、失败、等待审批或提问时，在运行 CodexHost 的 Windows 或 macOS 电脑上播放提示音。可与宠物伙伴一起使用。"
+    "en": "Task sounds with Smart and confirmed root-only modes. Unknown sessions stay silent in strict mode.",
+    "zh-CN": "任务提示音，保留智能模式。严格模式只提醒已确认的一级会话，未知层级静默，可能漏报。"
   },
   "details": {
     "en": "## Step away from the screen\nGet a distinct sound for each of four events, even with the main window minimized. Check the last five alert batches to see which chat needed you. Previews never replace these records. Choose Clear or Soft, adjust volume and preview or mute individual alerts. Custom WAV clips and quiet hours are supported. Smart mode skips successful turns from known child threads.\n\n## Windows and macOS hosts\nSound plays on the host computer, including when settings are opened remotely. Windows uses a fixed PowerShell command and .NET SoundPlayer. On macOS, /usr/bin/afplay plays a WAV from a private temporary directory that the plugin removes after playback. No network service or external audio package is needed. Chat titles stay in memory and are hidden on remote pages. The plugin never reads conversation content or changes your pet or system settings.",
@@ -13,15 +16,30 @@
   },
   "author": "Paiven",
   "repository": "https://github.com/paiwoo/codexhost-task-chimes",
-  "categories": ["workflow", "tools"],
+  "categories": [
+    "workflow",
+    "tools"
+  ],
   "icon": "assets/icon.png",
   "page": {
     "apiVersion": 1,
     "entry": "page/index.mjs",
     "style": "page/style.css",
-    "title": { "en": "Task Chimes", "zh-CN": "任务提示音" }
+    "title": {
+      "en": "Task Chimes",
+      "zh-CN": "任务提示音"
+    }
   },
-  "backend": { "apiVersion": 1, "entry": "backend/index.mjs" },
-  "web": { "apiVersion": 1, "entry": "web/index.mjs" },
-  "desktop": { "apiVersion": 1, "script": "desktop/index.js" }
+  "backend": {
+    "apiVersion": 1,
+    "entry": "backend/index.mjs"
+  },
+  "web": {
+    "apiVersion": 1,
+    "entry": "web/index.mjs"
+  },
+  "desktop": {
+    "apiVersion": 1,
+    "script": "desktop/index.js"
+  }
 }

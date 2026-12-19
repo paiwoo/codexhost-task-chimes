@@ -19,11 +19,12 @@ export function confirmed(id, links, ready, children, session) {
     session?.source?.subAgent ||
     session?.source?.subagent ||
     session?.isSubagent ||
+    session?.isSubAgent ||
     session?.isRemote
   )
     return false;
   try {
-    return roots(links).has(id);
+    return (links instanceof Set ? links : roots(links)).has(id.toLowerCase());
   } catch {
     return false;
   }

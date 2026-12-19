@@ -1,4 +1,4 @@
-import { EVENTS, STYLES, changed, sourceFor } from '../shared/options.mjs';
+import { EVENTS, SCOPES, allows, STYLES, changed, sourceFor } from '../shared/options.mjs';
 import { recentCard } from './recent.mjs';
 import { text } from './labels.mjs';
 import { convertWav } from './wav.mjs';
@@ -54,7 +54,8 @@ export function mount(root, api) {
   function message(key, error = false) {
     if (ended || !$('.tc-message')) return;
     const area = $('.tc-message');
-    if (!error && (confirmation || (area.textContent && area.classList.contains('tc-warn')))) return;
+    if (!error && (confirmation || (area.textContent && area.classList.contains('tc-warn'))))
+      return;
     clearTimeout(messageTimer);
     area.textContent = t(key);
     area.classList.toggle('tc-warn', error);
@@ -78,14 +79,26 @@ export function mount(root, api) {
     confirmation = undefined;
     $('.tc-confirm').hidden = true;
     $('.tc-message').hidden = false;
-    const target = confirmed && origin.dataset.action === 'remove' ? $('[data-action="pick"]') : origin;
+    const target =
+      confirmed && origin.dataset.action === 'remove' ? $('[data-action="pick"]') : origin;
     target?.focus();
     if (confirmed) yes();
   }
+  const scopeRow = (k) => `<div class="tc-scope">
+   <div class="tc-row"><button type="button" data-expand="${k}" aria-expanded="false" aria-controls="${client}-${k}"><b>${t(k)}</b><small></small></button><label>${toggle(k)}</label></div>
+   <div class="tc-picks" id="${client}-${k}" data-picks="${k}" hidden>
+    <small>${t('choose')}</small>
+    ${EVENTS.map((kind) => `<label><input type="checkbox" data-group="${k}" value="${kind}" aria-label="${t(k)} · ${t(kind)}">${t(kind)}</label>`).join('')}
+   </div></div>`;
   function build() {
     if (ended) return;
     confirmation = undefined;
     deferred = undefined;
+    const draft = $('.tc-roots textarea[data-dirty]')?.value;
+    const opened = Array.from(
+      root.querySelectorAll('[data-expand][aria-expanded=true]'),
+      (e) => e.dataset.expand,
+    );
     const expanded = Array.from(root.querySelectorAll('details[open]')).map((el) => el.className);
     root.innerHTML = `<div class="tc" data-scheme="${scheme === 'dark' ? 'dark' : 'light'}">
       <div class="tc-panel">
@@ -100,6 +113,14 @@ export function mount(root, api) {
         <input type="range" data-pref="volume" min="0" max="100" step="1" aria-label="${t('volume')}"><output></output>
       </label></div>
       <div class="tc-row tc-style"><b>${t('style')}</b>${options('style', STYLES)}</div>
+      <h2 class="tc-scope-title">${t('scope')}<button type="button" data-action="mainOnly">${t('mainOnly')}</button><small role="status"></small></h2>
+      ${SCOPES.slice(0, 3).map(scopeRow).join('')}
+      <small class="tc-identity"></small>
+      <details class="tc-extra"><summary>${t('extra')}<small></small></summary>
+      ${scopeRow('unknown')}<small>${t('unknownHint')}</small>
+      <label class="tc-row"><b>${t('listedOnly')}</b>${toggle('listedOnly')}</label>
+      <div class="tc-roots" hidden><label>${t('roots')}<textarea maxlength="8192" rows="3" placeholder="thread://…?hostId=local"></textarea></label><small></small><button type="button" data-action="roots">${t('confirmRoots')}</button></div>
+      </details>
       <h2>${t('events')}</h2>
       ${EVENTS.map(
         (key) => `<div class="tc-row tc-event" data-event="${key}">
@@ -115,8 +136,6 @@ export function mount(root, api) {
           <div class="tc-buttons">${player('custom')}<button type="button" data-action="pick"></button><button type="button" data-action="remove">${t('remove')}</button></div>
         </div>
       </details>
-      <div class="tc-row tc-mode"><b>${t('mode')}</b>${options('mode', ['strict', 'smart', 'all', 'complete'])}<small></small></div>
-      <div class="tc-roots" hidden><label>${t('roots')}<textarea maxlength="8192" rows="3" placeholder="thread://…?hostId=local"></textarea></label><small></small><button type="button" data-action="roots">${t('confirmRoots')}</button></div>
       <details class="tc-other"><summary>${t('other')}<small>${t('otherHint')}</small></summary>
         ${row('merge', 'mergeHint')}${row('muteFocused', 'focusHint')}${row('quiet', 'quietHint')}
         <div class="tc-times" hidden><input type="time" aria-label="${t('from')}" data-pref="from"><span>${t('to')}</span><input type="time" aria-label="${t('until')}" data-pref="until"></div>
@@ -130,6 +149,15 @@ export function mount(root, api) {
     each('details', (el) => {
       el.open = expanded.includes(el.className);
     });
+    if (draft !== undefined) {
+      const field = $('.tc-roots textarea');
+      field.value = draft;
+      field.dataset.dirty = '1';
+    }
+    for (const k of opened) {
+      $('[data-expand="' + k + '"]').setAttribute('aria-expanded', 'true');
+      $('[data-picks="' + k + '"]').hidden = false;
+    }
     recent = recentCard($('.tc-recent'), t, locale || 'en', local);
     const logo = $('.tc-logo');
     Promise.resolve()
@@ -148,15 +176,20 @@ export function mount(root, api) {
   }
   function update() {
     if (!state || ended || !$('.tc-level')) return;
-    const { prefs: p, connection, supported, quiet, audioError, custom, damaged, watching } = state;
-    const none = EVENTS.every((k) => p[k] === 'off' || (p.mode === 'complete' && k !== 'completed'));
+    const { prefs: p, connection, supported, quiet, audioError, custom, damaged } = state;
+    const groups = SCOPES.filter((k) => p[k]);
+    const none = !groups.some(
+      (k) =>
+        EVENTS.some((kind) => allows(p, k, kind)) &&
+        !(k === 'main' && p.listedOnly && (!p.rootLinks.trim() || !state.rootReady)),
+    );
     const badge = !supported
       ? 'unsupported'
       : connection === 'unavailable'
         ? 'unavailable'
         : !p.enabled
           ? 'paused'
-          : !p.volume || none || (p.mode === 'strict' && (!state.rootReady || !p.rootLinks))
+          : !p.volume || none
             ? 'silent'
             : quiet
               ? 'quietNow'
@@ -169,7 +202,15 @@ export function mount(root, api) {
         : audioError
           ? 'audioError'
           : none
-            ? 'noEvents'
+            ? !groups.length
+              ? 'noScope'
+              : groups.length === 1 && p.main && p.listedOnly
+                ? !p.rootLinks.trim()
+                  ? 'emptyList'
+                  : !state.rootReady
+                    ? 'waitingTree'
+                    : 'noEvents'
+                : 'noEvents'
             : '';
     $('.tc-alert').hidden = !alert;
     $('.tc-alert').textContent = t(alert);
@@ -183,16 +224,13 @@ export function mount(root, api) {
       select.querySelector('[value="custom"]').disabled = !custom;
       if (select.value !== source) select.value = source;
       sw.checked = p[key] !== 'off';
-      const inactive = p.mode === 'complete' && key !== 'completed';
-      select.disabled = inactive || !sw.checked;
-      sw.disabled = inactive;
-      $(`[data-event="${key}"]`).classList.toggle('tc-inactive', inactive || !sw.checked);
+      select.disabled = !sw.checked;
+      $(`[data-event="${key}"]`).classList.toggle('tc-inactive', !sw.checked);
     }
     each('[data-play]', (button) => {
       const key = button.dataset.play,
         current = preview?.kind === key;
-      const inactive =
-        key === 'custom' ? !custom : p[key] === 'off' || (p.mode === 'complete' && key !== 'completed');
+      const inactive = key === 'custom' ? !custom : p[key] === 'off';
       button.hidden = key === 'custom' && !custom;
       button.disabled = !current && (inactive || !supported || !p.volume);
       const hint = t(current ? 'stop' : 'test') + ' · ' + t(key);
@@ -209,15 +247,58 @@ export function mount(root, api) {
     each('[data-style]', (button) => {
       button.setAttribute('aria-pressed', String(button.dataset.style === p.style));
     });
-    each('[data-mode]', (button) =>
-      button.setAttribute('aria-pressed', String(button.dataset.mode === p.mode)),
-    );
-    $('.tc-mode small').textContent = [t(p.mode === 'smart' && !watching ? 'noTree' : p.mode + 'Hint'), state.evidenceOnly ? t('evidenceHint') : ''].filter(Boolean).join(' ');
+    const only = groups.length === 1 && p.main && !p.listedOnly;
+    $('[data-action=mainOnly]').hidden = only;
+    $('.tc-scope-title small').hidden = !only;
+    $('.tc-scope-title small').textContent = only ? t('mainOnly') : '';
+    $('.tc-extra summary small').textContent = [
+      p.unknown ? t('unknownActive') : '',
+      p.listedOnly ? t('listActive') : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    $('.tc-identity').textContent = [
+      p.agent ? t('agentHint') : '',
+      p.main && !state.rootReady
+        ? t('waitingTree')
+        : p.main && !state.canCheck && !p.listedOnly
+          ? t('noCheck')
+          : '',
+      state.exclusions ? t('excluded') : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+    for (const k of SCOPES) {
+      const selection = p[k + 'Events'];
+      const button = $('[data-expand="' + k + '"]');
+      const effective = selection.filter((kind) => p[kind] !== 'off');
+      button.querySelector('small').textContent = !p[k]
+        ? t('off')
+        : !effective.length
+          ? t('silent')
+          : selection.length === EVENTS.length
+            ? t('allEvents')
+            : effective.map(t).join(' · ');
+      button.title = t(k) + ' · ' + t('exceptions');
+      button.setAttribute(
+        'aria-label',
+        t(k) + ' · ' + button.querySelector('small').textContent + ' · ' + t('exceptions'),
+      );
+      $('[data-picks="' + k + '"] small').textContent = t(p[k] ? 'choose' : 'enableFirst');
+      each('[data-group="' + k + '"]', (input) => {
+        input.disabled = !p[k] || p[input.value] === 'off';
+        input.checked = !input.disabled && selection.includes(input.value);
+      });
+    }
     const box = $('.tc-roots'),
       field = box.querySelector('textarea');
-    box.hidden = p.mode !== 'strict';
+    box.hidden = !p.listedOnly;
     if (!field.dataset.dirty) field.value = p.rootLinks || '';
-    box.querySelector('small').textContent = state.rootReady ? '' : t('rootOff');
+    box.querySelector('small').textContent = !p.rootLinks.trim()
+      ? t('emptyList')
+      : state.rootReady
+        ? ''
+        : t('waitingTree');
     $('.tc-times').hidden = !p.quiet;
     $('.tc-local summary small').textContent = custom
       ? t('seconds').replace('{n}', state.clipSeconds.toFixed(2))
@@ -310,7 +391,29 @@ export function mount(root, api) {
   async function click(event) {
     const btn = event.target.closest?.('button');
     if (!btn || btn.disabled) return;
-    const { action, mode, play, style, open } = btn.dataset;
+    const { action, expand, play, style, open } = btn.dataset;
+    if (action === 'mainOnly') {
+      save('change', {
+        main: true,
+        delegated: false,
+        agent: false,
+        unknown: false,
+        listedOnly: false,
+      });
+      each('[data-expand]', (b) => b.setAttribute('aria-expanded', 'false'));
+      each('[data-picks]', (e) => {
+        e.hidden = true;
+      });
+      $('.tc-extra').open = false;
+      control('main').focus({ preventScroll: true });
+      return;
+    }
+    if (expand) {
+      const picks = $('[data-picks="' + expand + '"]');
+      picks.hidden = !picks.hidden;
+      btn.setAttribute('aria-expanded', String(!picks.hidden));
+      return;
+    }
     if (action === 'roots') {
       const field = $('.tc-roots textarea');
       save('change', { rootLinks: field.value.trim() });
@@ -328,7 +431,6 @@ export function mount(root, api) {
         btn.removeAttribute('aria-busy');
       }
     } else if (style && style !== state.prefs.style) save('change', { style });
-    else if (mode && mode !== state.prefs.mode) save('change', { mode });
     else if (play) void sample(play);
     else if (action === 'retry') void refresh();
     else if (action === 'pick') $('input[type="file"]').click();
@@ -340,6 +442,17 @@ export function mount(root, api) {
   async function change(event) {
     const el = event.target,
       key = el.dataset.pref;
+    if (el.dataset.group) {
+      const k = el.dataset.group;
+      const selected = EVENTS.filter((kind) =>
+        kind === el.value ? el.checked : state.prefs[k + 'Events'].includes(kind),
+      );
+      save(
+        'change',
+        selected.length ? { [k + 'Events']: selected } : { [k]: false, [k + 'Events']: EVENTS },
+      );
+      return;
+    }
     if (el.dataset.alert) {
       const kind = el.dataset.alert;
       const source = state.custom ? sourceFor(state.prefs, kind) : 'builtin';
@@ -377,7 +490,8 @@ export function mount(root, api) {
       return;
     }
     save('change', {
-      [key]: el.type === 'checkbox' ? el.checked : el.type === 'range' ? Number(el.value) : el.value,
+      [key]:
+        el.type === 'checkbox' ? el.checked : el.type === 'range' ? Number(el.value) : el.value,
     });
   }
   function input(event) {

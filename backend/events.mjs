@@ -1,7 +1,7 @@
-import { EVENTS, quietNow } from '../shared/options.mjs';
+import { EVENTS, quietNow, allows } from '../shared/options.mjs';
 
 // Activity is a bounded snapshot. Never replay the backlog at activation or after a Host restart.
-import { confirmed, identity } from '../shared/roots.mjs';
+import { identity } from '../shared/roots.mjs';
 export class Cursor {
   epoch = '';
   revision = -1;
@@ -97,24 +97,30 @@ export class Views {
   }
 }
 
+export function nativeAgent(s) {
+  return !!(
+    s?.source?.subAgent ||
+    s?.source?.subagent ||
+    s?.isSubAgent ||
+    s?.isSubagent ||
+    s?.source === 'subAgent' ||
+    s?.source === 'subagent'
+  );
+}
+export function audible(event, prefs, views, date) {
+  return (
+    prefs.enabled &&
+    prefs.volume > 0 &&
+    !quietNow(prefs, date) &&
+    prefs[event.kind] !== 'off' &&
+    !(event.kind === 'completed' && prefs.muteFocused && views.focused.has(event.threadId))
+  );
+}
 export function eligible(event, prefs, views, date) {
-  if (
-    event.session?.source?.subAgent ||
-    event.session?.source?.subagent ||
-    event.session?.isSubagent ||
-    event.session?.isSubAgent
-  )
-    return false;
-  if (!prefs.enabled || !prefs.volume || quietNow(prefs, date) || prefs[event.kind] === 'off')
-    return false;
-  if (
-    prefs.mode === 'strict' &&
-    !confirmed(event.threadId, prefs.rootLinks, views.ready, views.children, event.session)
-  )
-    return false;
-  if (event.kind !== 'completed') return prefs.mode !== 'complete';
-  if (prefs.mode === 'smart' && views.children.has(event.threadId)) return false;
-  return !prefs.muteFocused || !views.focused.has(event.threadId);
+  return (
+    audible(event, prefs, views, date) &&
+    allows(prefs, event.scope === 'verify' ? 'unknown' : event.scope, event.kind)
+  );
 }
 
 const order = ['completed', 'question', 'approval', 'failed'];

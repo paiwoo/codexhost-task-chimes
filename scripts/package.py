@@ -23,8 +23,8 @@ for tone in tones:
     style, event = tone.split('/')
     samples = base64.b64decode(bank[style][event], validate=True)
     assert hashlib.sha256(samples).hexdigest() == locked[tone]['pcm'], tone
-files = ['manifest.json', 'README.md', 'LICENSE', 'backend/index.mjs', 'backend/audio.mjs',
-         'backend/events.mjs', 'backend/recent.mjs', 'backend/windows.mjs', 'backend/macos.mjs',
+files = ['manifest.json', 'README.md', 'LICENSE', 'CHANGELOG.md', 'CONTRIBUTING.md', 'backend/index.mjs', 'backend/audio.mjs',
+         'backend/events.mjs', 'backend/evidence.mjs', 'backend/recent.mjs', 'backend/windows.mjs', 'backend/macos.mjs',
          'shared/roots.mjs','shared/options.mjs', 'web/index.mjs',
          'desktop/index.js', 'page/index.mjs', 'page/recent.mjs', 'page/labels.mjs', 'page/wav.mjs', 'page/style.css',
          'backend/sounds.json', *assets]

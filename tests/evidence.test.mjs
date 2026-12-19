@@ -1,0 +1,410 @@
+import { EVENTS, loadSettings, DEFAULTS } from '../shared/options.mjs';
+import { readEvidence } from '../backend/evidence.mjs';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, writeFile, readFile, rm, readdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, dirname } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { createHash } from 'node:crypto';
+import { start } from '../backend/index.mjs';
+
+const key = 'native-visibility-v1.json';
+const ids = Array.from({ length: 7 }, (_, i) => '00000000-0000-4000-8000-00000000000' + (i + 1));
+const [fresh, known, excluded, child, native, unknown, remote] = ids;
+const hash = (s) => createHash('sha256').update(s).digest('hex');
+const config = JSON.stringify({
+  requireEvidence: true,
+  ordinary: [hash(known)],
+  children: [hash(excluded)],
+});
+const local = (id, extra = {}) => ({
+  threadId: id,
+  harness: { id: 'codex' },
+  state: 'completed',
+  ...extra,
+});
+const alert = (id, kind = 'completed', revision = 2) => ({
+  threadId: id,
+  kind,
+  revision,
+  key: 'key-' + revision,
+});
+const until = async (fn, ms = 900) => {
+  const t = Date.now();
+  while (!fn()) {
+    if (Date.now() - t > ms) assert.fail('timed out waiting for expected condition');
+    await delay(6);
+  }
+};
+async function sandbox(
+  t,
+  { preferences = {}, tree = true, withFilter = true, support = true } = {},
+) {
+  const dir = await mkdtemp(join(tmpdir(), 'chime-evidence-'));
+  if (withFilter) await writeFile(join(dir, key), config);
+  const methods = {},
+    f = {
+      dir,
+      reads: 0,
+      requests: [],
+      unwatched: 0,
+      played: [],
+      events: [],
+      sessions: [],
+      epoch: 'one',
+      revision: 1,
+      settings: { mode: 'smart', merge: false, ...preferences },
+    };
+  const activity = {
+    read: async () => {
+      f.reads++;
+      if (f.readError) throw Error('simulated');
+      return {
+        epoch: f.epoch,
+        revision: f.revision,
+        sessions: f.sessions,
+        notifications: f.events,
+      };
+    },
+  };
+  if (support)
+    activity.watchUnread = (list, cb) => {
+      f.requests.push(list);
+      f.reply = cb;
+      cb(Object.fromEntries(list.map((id) => [id, null])));
+      f.onSubscribe?.(list, cb);
+      return () => {
+        f.unwatched++;
+      };
+    };
+  f.stop = await start(
+    {
+      dataDir: dir,
+      handle: (k, v) => (methods[k] = v),
+      activity,
+      readSettings: async () => f.settings,
+      writeSettings: async (v) => {
+        f.settings = v;
+      },
+    },
+    {
+      supported: true,
+      play: async (pcm) => {
+        f.played.push(pcm.length);
+        return true;
+      },
+      stop() {},
+    },
+    12,
+  );
+  t.after(async () => {
+    await f.stop();
+    assert.equal(dirname(dir), tmpdir());
+    await rm(dir, { recursive: true, force: true });
+  });
+  f.status = () => methods.status();
+  f.change = (x) => methods.change(x);
+  f.tree = (overrides = {}) =>
+    methods.view({
+      id: 'web-fixture',
+      focus: '',
+      tree: true,
+      complete: true,
+      children: [child],
+      ...overrides,
+    });
+  if (tree) f.tree();
+  f.publish = (sessions, items) => {
+    f.sessions = sessions;
+    f.events = items;
+    f.revision = Math.max(f.revision + 1, ...items.map((x) => x.revision));
+  };
+  await until(() => f.status().connection === 'listening');
+  return f;
+}
+
+test('protected Smart accepts a new local Codex thread with an authoritative receipt, never writes an ID', async (t) => {
+  const f = await sandbox(t);
+  f.onSubscribe = ([id], receive) => receive({ [id]: false });
+  f.publish([local(fresh)], [alert(fresh)]);
+  await until(() => f.played.length === 1);
+  assert.deepEqual(f.requests, [[fresh]]);
+  assert.equal(f.unwatched, 1);
+  assert.deepEqual(await readdir(f.dir), [key]);
+  assert.equal(await readFile(join(f.dir, key), 'utf8'), config);
+  assert.equal(f.status().recent[0].items[0].kind, 'completed');
+  assert.ok(!JSON.stringify(f.status()).includes(fresh));
+});
+
+test('unread true and read false are both evidence, null and titles alone are not', async (t) => {
+  const f = await sandbox(t);
+  f.publish(
+    [local(fresh, { title: 'primary task' }), local(unknown, { title: 'primary task' })],
+    [alert(fresh), alert(unknown)],
+  );
+  await until(() => !!f.reply);
+  await delay(30);
+  assert.equal(f.played.length, 0);
+  f.reply({ [fresh]: true, [unknown]: null });
+  await until(() => f.played.length === 1);
+  await delay(35);
+  assert.equal(f.requests.length, 1);
+  assert.equal(f.unwatched, 1);
+  assert.equal(f.status().recent[0].items.length, 1);
+});
+
+test('do not ask for excluded, delegated, native, remote, unmapped, or already confirmed tasks', async (t) => {
+  const f = await sandbox(t);
+  f.publish(
+    [
+      local(known),
+      local(excluded),
+      local(child),
+      local(native, { source: { subAgent: {} } }),
+      local(remote, { isRemote: true }),
+    ],
+    [known, excluded, child, native, remote, unknown].flatMap((id) =>
+      ['completed', 'failed', 'approval', 'question'].map((k, i) => alert(id, k, 2 + i)),
+    ),
+  );
+  await until(() => f.played.length === 4);
+  await delay(40);
+  assert.deepEqual(f.requests, []);
+  assert.equal(f.played.length, 4);
+});
+
+test('explicit parent arriving during the read suppresses every kind, even with a valid read receipt', async (t) => {
+  const f = await sandbox(t);
+  f.publish(
+    [local(fresh)],
+    ['completed', 'failed', 'approval', 'question'].map((k, i) => alert(fresh, k, 2 + i)),
+  );
+  await until(() => !!f.reply);
+  f.sessions = [local(fresh, { parentThreadId: known })];
+  f.reply({ [fresh]: true });
+  await delay(100);
+  assert.equal(f.played.length, 0);
+  assert.equal(f.unwatched, 1);
+});
+const all = (id, base = 2) => EVENTS.map((k, i) => alert(id, k, base + i));
+test('fresh and protected upgrades only select main, old custom and muted sources survive', () => {
+  assert.deepEqual(loadSettings({}), DEFAULTS);
+  assert.deepEqual(loadSettings({ mode: 'smart' }, true), DEFAULTS);
+  const p = loadSettings({
+    mode: 'complete',
+    approval: 'custom',
+    volume: 33,
+    style: 'soft',
+    quiet: true,
+  });
+  assert.equal(p.approval, 'off');
+  assert.deepEqual(p.customWhenOff, ['approval']);
+  assert.equal(p.volume, 33);
+  assert.equal(p.style, 'soft');
+  assert.equal(p.quiet, true);
+  assert.deepEqual(loadSettings(JSON.parse(JSON.stringify(p))), p);
+  assert.equal(loadSettings({ mode: 'strict' }).listedOnly, true);
+});
+test('subtasks only on failure, agents only on questions, no main or unidentified sounds', async (t) => {
+  const f = await sandbox(t, {
+    preferences: {
+      main: false,
+      delegated: true,
+      delegatedEvents: ['failed'],
+      agent: true,
+      agentEvents: ['question'],
+    },
+  });
+  f.publish(
+    [
+      local(child),
+      local(native, { isSubAgent: true }),
+      local(known),
+      local(unknown, { harness: null }),
+    ],
+    [child, native, known, unknown].flatMap((id) => all(id)),
+  );
+  await until(() => f.played.length >= 2);
+  await delay(45);
+  assert.deepEqual(
+    f
+      .status()
+      .recent.map((x) => x.items[0].kind)
+      .sort(),
+    ['failed', 'question'],
+  );
+  assert.equal(f.requests.length, 0);
+  await f.change({ failed: 'off', agent: false });
+  f.publish([local(child), local(native)], all(child, 7).concat(all(native, 7)));
+  await delay(65);
+  assert.equal(f.played.length, 2);
+  await assert.rejects(f.change({ delegatedEvents: ['failed', 'failed'] }));
+  await assert.rejects(f.change({ agentEvents: [] }));
+  await assert.rejects(f.change({ unknownEvents: ['bogus'] }));
+});
+test('no metadata, no complete tree, no Host API or conflicting snapshots stay silent', async (t) => {
+  for (const options of [{ tree: false }, { support: false }, {}]) {
+    const f = await sandbox(t, options);
+    if (options.tree !== false && options.support !== false) f.tree({ complete: false });
+    f.publish([local(fresh)], all(fresh));
+    await delay(50);
+    assert.equal(f.requests.length, 0);
+    assert.equal(f.played.length, 0);
+    f.tree();
+    f.publish([local(fresh), local(fresh, { isSubagent: true })], all(fresh, 8));
+    await delay(50);
+    assert.equal(f.requests.length, 0);
+    assert.equal(f.played.length, 0);
+    await f.stop();
+  }
+});
+test('unknown opt-in is independent of known children and native labels', async (t) => {
+  const f = await sandbox(t, {
+    tree: false,
+    preferences: { main: false, unknown: true, unknownEvents: ['approval'] },
+  });
+  f.publish(
+    [
+      local(child, { parentThreadId: known }),
+      local(native, { isSubagent: true }),
+      local(excluded),
+      local(unknown),
+    ],
+    [child, native, excluded, unknown].flatMap((id) => all(id)),
+  );
+  await until(() => f.played.length);
+  await delay(40);
+  assert.equal(f.played.length, 1);
+  assert.equal(f.status().last.kind, 'approval');
+});
+test('two views disagree or tree becomes incomplete while queued', async (t) => {
+  const f = await sandbox(t, { preferences: { merge: true } });
+  f.onSubscribe = ([id], cb) => cb({ [id]: true });
+  f.publish([local(fresh)], [alert(fresh)]);
+  await until(() => f.unwatched === 1);
+  f.tree({ id: 'second', children: [fresh] });
+  await delay(295);
+  assert.equal(f.played.length, 0);
+  f.tree({ id: 'second', children: [], complete: false });
+  f.publish([local(fresh)], [alert(fresh, 'failed', 3)]);
+  await delay(55);
+  assert.equal(f.requests.length, 1);
+  assert.equal(f.played.length, 0);
+});
+test('same key cannot ring twice and later turn can ring without writing an ID', async (t) => {
+  const f = await sandbox(t);
+  f.onSubscribe = ([id], cb) => cb({ [id]: false });
+  const n = alert(fresh);
+  f.publish([local(fresh)], [n, { ...n, kind: 'failed' }]);
+  await until(() => f.played.length);
+  f.publish([local(fresh)], [{ ...n, revision: 3 }, alert(fresh, 'completed', 4)]);
+  await until(() => f.played.length >= 2);
+  await delay(70);
+  assert.equal(f.played.length, 2);
+  assert.equal(f.requests.length, 2);
+  assert.equal(f.unwatched, 2);
+});
+test('abort, timeout, provider failure, null only and oversized input release safely', async () => {
+  const ac = new AbortController();
+  let count = 0,
+    late;
+  const activity = {
+    watchUnread(ids, cb) {
+      late = cb;
+      cb({ [fresh]: null });
+      cb(Object.create({ [fresh]: true }));
+      return () => count++;
+    },
+  };
+  assert.equal((await readEvidence(activity, [fresh], ac.signal, 20)).size, 0);
+  late({ [fresh]: true });
+  assert.equal(count, 1);
+  assert.equal(
+    (
+      await readEvidence(
+        activity,
+        Array.from({ length: 33 }, (_, i) => '' + i),
+        ac.signal,
+      )
+    ).size,
+    0,
+  );
+  assert.equal(
+    (
+      await readEvidence(
+        {
+          watchUnread() {
+            throw Error('offline');
+          },
+        },
+        [fresh],
+        ac.signal,
+      )
+    ).size,
+    0,
+  );
+  const r = readEvidence(activity, [fresh], ac.signal);
+  ac.abort();
+  assert.equal((await r).size, 0);
+  assert.equal(count, 2);
+});
+test('disable, change scope, mute event, stop, reset epoch or lose the notification during verification', async (t) => {
+  for (const op of ['disable', 'scope', 'mute', 'stop', 'epoch', 'evicted', 'offline', 'missing']) {
+    const f = await sandbox(t);
+    f.publish([local(fresh)], [alert(fresh)]);
+    await until(() => !!f.reply);
+    if (op === 'disable') await f.change({ enabled: false });
+    if (op === 'scope') await f.change({ main: false });
+    if (op === 'mute') await f.change({ completed: 'off' });
+    if (op === 'stop') await f.stop();
+    if (op === 'epoch') f.epoch = 'two';
+    if (op === 'evicted') f.events = [];
+    if (op === 'offline') f.readError = true;
+    if (op === 'missing') f.sessions = [];
+    f.reply({ [fresh]: false });
+    await delay(52);
+    assert.equal(f.played.length, 0, op);
+    assert.equal(f.unwatched, 1, op);
+    await f.stop();
+  }
+});
+test('stale native flags cannot be bypassed by missing metadata or a selected main link', async (t) => {
+  const f = await sandbox(t, {
+    preferences: { mode: 'strict', rootLinks: 'thread://' + fresh + '?hostId=local' },
+  });
+  f.publish([local(fresh, { source: { subagent: {} } })], all(fresh));
+  await delay(45);
+  f.publish([], all(fresh, 8));
+  await delay(45);
+  assert.equal(f.played.length, 0);
+  assert.equal(f.requests.length, 0);
+});
+test('a queued completion withdrawn after verification is not replayed', async (t) => {
+  const f = await sandbox(t, { preferences: { merge: true } });
+  f.onSubscribe = ([id], cb) => cb({ [id]: false });
+  f.publish([local(fresh)], [alert(fresh)]);
+  await until(() => f.unwatched === 1);
+  f.publish([local(fresh, { state: 'running' })], []);
+  await delay(330);
+  assert.equal(f.played.length, 0);
+});
+test('full 32-session window verifies once, mixes read and unread, and merges one sound', async (t) => {
+  const f = await sandbox(t, { preferences: { main: true, merge: true }, withFilter: false });
+  const allIds = Array.from({ length: 32 }, (_, i) => 'sample-' + i);
+  f.onSubscribe = (list, cb) =>
+    cb(Object.fromEntries(list.map((id, i) => [id, i % 3 === 0 ? null : i % 2 === 0])));
+  f.publish(
+    allIds.map((id) => local(id)),
+    allIds.flatMap((id) => all(id)),
+  );
+  await until(() => f.played.length);
+  await delay(100);
+  assert.equal(f.requests.length, 1);
+  assert.equal(f.requests[0].length, 32);
+  assert.equal(f.unwatched, 1);
+  assert.equal(f.status().recent.length, 1);
+  assert.equal(f.status().recent[0].items.length, 84);
+  assert.equal(f.status().last.kind, 'failed');
+  assert.equal(f.played.length, 1);
+});

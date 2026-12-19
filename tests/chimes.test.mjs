@@ -8,6 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { Cursor, Views, eligible, prioritize } from '../backend/events.mjs';
 import {
   preferences,
+  loadSettings,
   quietNow,
   DEFAULTS,
   EVENTS,
@@ -15,6 +16,7 @@ import {
   MAX_SAMPLES,
 } from '../shared/options.mjs';
 import { renderWav, decodeClip } from '../backend/audio.mjs';
+import { confirmed } from '../shared/roots.mjs';
 import { start } from '../backend/index.mjs';
 import { convertWav } from '../page/wav.mjs';
 
@@ -58,23 +60,26 @@ test('notifications remain usable when their session is outside the 32 visible e
   assert.equal(cursor.read({ ...snapshot(257, list), sessions: [] }).length, 256);
   assert.equal(cursor.read(snapshot(257, list)).length, 0);
 });
-test('filters only known child successes, leaves requests and failures audible', () => {
+test('legacy smart settings keep child requests and failures, not successes', () => {
   const views = new Views();
   views.update({ id: 'left', children: ['child'], focus: 'main' }, 100);
-  const context = views.state(101);
-  for (const kind of EVENTS)
-    assert.equal(
-      eligible(item(1, kind, 'child'), DEFAULTS, context, new Date()),
-      kind !== 'completed',
+  const check = (kind, p, now = 101, id = 'child') => {
+    const v = views.state(now);
+    return eligible(
+      { ...item(1, kind, id), scope: v.children.has(id) ? 'delegated' : 'unknown' },
+      p,
+      v,
+      new Date(),
     );
-  assert.ok(
-    eligible(item(1, 'completed', 'child'), { ...DEFAULTS, mode: 'all' }, context, new Date()),
-  );
-  assert.ok(eligible(item(2), DEFAULTS, context, new Date()));
-  assert.ok(!eligible(item(2), { ...DEFAULTS, muteFocused: true }, context, new Date()));
-  assert.ok(!eligible(item(1, 'approval'), { ...DEFAULTS, mode: 'complete' }, context, new Date()));
-  assert.ok(!eligible(item(2), { ...DEFAULTS, completed: 'off' }, context, new Date()));
-  assert.ok(eligible(item(1, 'completed', 'child'), DEFAULTS, views.state(95000), new Date()));
+  };
+  const p = loadSettings({ mode: 'smart' });
+  for (const k of EVENTS) assert.equal(check(k, p), k !== 'completed');
+  assert.ok(check('completed', loadSettings({ mode: 'all' })));
+  assert.ok(check('completed', p, 101, 'main'));
+  assert.ok(!check('completed', { ...p, muteFocused: true }, 101, 'main'));
+  assert.ok(!check('approval', loadSettings({ mode: 'complete' })));
+  assert.ok(!check('completed', { ...p, completed: 'off' }, 101, 'main'));
+  assert.ok(check('completed', p, 95000));
 });
 test('independent clients release and refresh filters without persisting thread data', () => {
   const views = new Views();
@@ -276,7 +281,7 @@ test('background processing without an open settings view, muted history and tea
   assert.ok(h.released);
 });
 test('merged bursts, cancellation before audio, no duplicate clients', async (t) => {
-  const h = await setup(t);
+  const h = await setup(t, { mode: 'smart' });
   await delay(25);
   h.call('view', { id: 'one', children: [], focus: '' });
   h.call('view', { id: 'two', children: [], focus: '' });
@@ -381,7 +386,6 @@ const rootId = '00000000-0000-4000-8000-000000000001';
 const childId = rootId.slice(0, -1) + '2',
   grandId = rootId.slice(0, -1) + '3';
 const strict = {
-  ...DEFAULTS,
   mode: 'strict',
   rootLinks: [rootId, childId, grandId].map((id) => 'thread://' + id + '?hostId=local').join(' '),
 };
@@ -389,7 +393,13 @@ for (const kind of EVENTS)
   test('strict scope ' + kind, () => {
     const v = new Views();
     const notify = (id, at = 10, session) =>
-      eligible({ ...item(2, kind, id), session }, strict, v.state(at), new Date());
+      confirmed(id, strict.rootLinks, v.state(at).ready, v.state(at).children, session) &&
+      eligible(
+        { ...item(2, kind, id), scope: 'main' },
+        loadSettings(strict),
+        v.state(at),
+        new Date(),
+      );
     assert.equal(notify(rootId), false);
     v.update({ id: 'a', tree: true, complete: false, children: [], focus: '' }, 10);
     assert.equal(notify(rootId), false);
@@ -432,8 +442,8 @@ test('strict replay: one terminal signal, distinct later turn, no child or delay
 test('native identity blocks every event even outside strict mode', () => {
   for (const mode of ['smart', 'all', 'complete', 'strict'])
     for (const kind of EVENTS) {
-      const ev = { ...item(2, kind), session: { source: { subAgent: { thread_spawn: {} } } } };
-      assert.equal(eligible(ev, preferences({ mode }), new Views().state(), new Date()), false);
+      const ev = { ...item(2, kind), scope: 'agent' };
+      assert.equal(eligible(ev, loadSettings({ mode }), new Views().state(), new Date()), false);
     }
 });
 test('local evidence drops orphan native children and unverified Codex events but allows an ordinary completion', async (t) => {

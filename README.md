@@ -1,18 +1,21 @@
-# Task Chimes 0.5.1 · 任务提示音
-
-有明确原生子智能体身份的任务不发声，入队与播放前都会检查。旧版宿主可能缺少身份信息，智能模式只能跳过已识别的子会话。可在插件本地数据目录单独启用保守过滤（native-visibility-v1.json，requireEvidence 为 true，ordinary 和 children 为本机核实的会话 ID 的 SHA256 摘要列表）。此时未核实的 Codex 会话和缺失明细的事件静默，可能漏报。该文件不随包分发。
-
-严格一级为可选模式。粘贴本人确认的本机一级会话链接，每行一个并保存。未登记、会话树缺失或不完整、已知子孙会话的完成、失败、审批和问题均静默，可能漏报。0.49.0 不能独立证明所有原生子智能体身份，请勿将它们登记为根。旧智能设置不自动改变。按事件标识去重，重启不补响。使用任务宠物时建议选择仅状态。
-
-Roots only is opt-in. Confirm local root links, one per line. Unknown, unlisted, child and incomplete-tree events are silent, including failures and requests. Host 0.49.0 cannot independently attest all native agents. Never register a child. Smart remains available.
-
 # Task Chimes · 任务提示音
 
-把 CodexHost 窗口最小化，去做点别的。任务完成、需要审批、等你回答或运行失败时，Windows 电脑或 Mac 会播放不同的提示音。可以和宠物伙伴一起用，也可以单独用。
+把 CodexHost 最小化去做别的事。听见向上的两声，任务完成了。听见向下的两声，有任务失败了。等审批、等回答也各有一种声音。
+
+[English](#english) · [下载](https://github.com/paiwoo/codexhost-task-chimes/releases/latest) · [更新记录](CHANGELOG.md) · [反馈问题](https://github.com/paiwoo/codexhost-task-chimes/issues)
+
+![任务提示音设置，只提醒主会话](assets/task-chimes-main.png)
+
+## 两种常用设置
+
+- **不想被子任务打断**　点「只提醒主会话」。如果已显示这个状态，就不用再操作。新开的主会话会自动判断，无需逐条登记。
+- **只关心子任务有没有失败**　打开「CodexHost 子任务」，展开这一行，只勾「运行失败」。在「什么时候响」里也要打开失败音。
+
+[查看单独设置的例子](assets/task-chimes-events.png) · [同一批任务只响一声](assets/task-chimes-batch.png) · [窄屏设置](assets/task-chimes-mobile.png)
 
 ## 安装与试听
 
-1. 在运行 CodexHost 的 Windows 或 macOS 电脑上打开「插件」工作区，选择「导入」，选中 `task-chimes-0.5.1.zip`。无需解压。
+1. 在运行 CodexHost 的 Windows 或 macOS 电脑上打开插件中心，搜索「任务提示音」并安装。也可以从 GitHub Releases 下载插件 ZIP，在插件中心选「导入」，无需解压。
 2. 在「已安装」中找到「任务提示音」，确认已启用，点击「打开页面」。
 3. 先把音量调低，点「任务完成」右边的播放键，再点一次可以停止试听。如果你从另一台电脑或手机打开设置，声音仍从运行 CodexHost 的主机播放。
 
@@ -41,12 +44,16 @@ Roots only is opt-in. Confirm local root links, one per line. Unknown, unlisted,
 
 | 选项 | 行为 |
 | --- | --- |
-| 智能（默认） | 跳过已识别的子会话完成音。失败、审批和问题仍可提醒。会话树不可用时保留所有会话的提醒。 |
-| 全部 | 包括子会话，按每种事件的设置播放。 |
-| 仅完成 | 只播放成功完成音，包含子会话。 |
+| 提醒哪些任务 | 主会话、CodexHost 子任务、原生子智能体分别开关。关闭某类时，该类的失败、审批和问题也不响。关闭再打开会保留事件选择。 |
+| 什么时候响 | 全局关闭的事件对所有任务静音。每一类可再单独取消不需要的事件。 |
+| 更多筛选 | 归属不明的任务可自行选择，开启后可能听到未标注的子任务。也可将主会话限制为指定列表，每行一个本机主会话链接。 |
 | 合并提醒 | 将同一批次的事件合为一声，依次优先提示失败、审批、问题和完成。 |
 | 查看当前会话时跳过完成音 | 仅适用于独立桌面端和 CH Web 能识别的、处于前台的当前会话。 |
 | 定时勿扰 | 按主机本地时间静音，可以跨午夜。结束后不补播。手动试听仍可用。 |
+
+新安装默认只提醒主会话。旧版启用本机保护的智能设置按主会话迁移。未启用保护的旧智能设置保留已知子任务失败、审批和提问，以及归属不明的提醒。旧「仅完成」关闭其他三类事件，旧「全部」保留原来的子任务范围，旧「严格一级」保留指定列表。旧模式均不自动开启原生子智能体。快捷按钮取消列表限制但保留链接和各类事件选择。回退旧版前请备份配置，旧版不能理解分组选择。
+
+宿主明确标注的原生子智能体优先归入该类。CodexHost 委派关系用于识别子任务及其下级。新 Codex 会话需有完整会话树和原生读取状态记录，已读和未读都可作为证据。插件只在有新事件且需要区分主会话和未知时临时订阅后台 watchUnread，最多等 1.3 秒。没有状态不能证明是子智能体，归为未知。其他已识别的引擎依据完整委派树判断，宿主未披露的内部关系仍可能导致误判。0.50.0 活动摘要缺少可靠原生子智能体标记，单独开启该项可能没有声音。树不全、摘要缺失或状态超时可能漏报。已核实的本机普通名单继续可用。原有 native-visibility-v1.json 排除名单始终静音，文件不随包分发。
 
 插件约每 650 毫秒检查一次共享后台的任务摘要。首次启动、主机重启或中断超过 30 秒后，已有通知视为历史。任务完成指一轮成功结束，不一定代表整个项目结束。短时间内连续开新轮次、电脑休眠或 Host 停止时，部分事件可能无法获取。队列超出 128 条或等待超过 15 秒会丢弃旧提醒。
 
@@ -64,19 +71,27 @@ Roots only is opt-in. Confirm local root links, one per line. Unknown, unlisted,
 
 八段内置声音用 [Surge XT](https://surge-synth-team.org/surge-xt/faq/) 独立制作。音频样本随插件离线提供，无需安装合成器。
 
+## 使用反馈
+
+没响时，先确认主机可以试听，再看对应的任务类型、事件、勿扰时间和聚焦设置。最近提醒只记录播放成功的批次。反馈时写明 Host 和插件版本、系统、入口、任务类型、预期和实际结果即可。请遮住会话名、路径和标识。截图中的任务均为示例。
+
 ## English
 
-Task Chimes supports CodexHost on Windows 10/11 and macOS only. Import `task-chimes-0.5.1.zip` from Plugins, check that the extension is enabled, open its page and preview a chime at low volume. Sounds play on the computer running CodexHost even if settings are opened from another device. Pet Companion is optional.
+Task Chimes supports CodexHost on Windows 10/11 and macOS only. Search for Task Chimes in the extension center or import the release ZIP, check that the extension is enabled, open its page and preview a chime at low volume. Sounds play on the computer running CodexHost even if settings are opened from another device. Pet Companion is optional.
 
 Clear is the default sound style at 70% volume. Try Soft for headphones. Each style has a different chime for each event. Changing styles preserves muted alerts and custom assignments. Import one 0.05–3 second integer PCM WAV up to 4 MB to add a source menu beside each event. Turning an alert off and on preserves its source. Removing the clip returns its events to the current style. On upgrade, legacy built-in tones use Clear.
 
 The latest alert card shows up to five batches of successfully played notifications, including grouped events. Previews never overwrite it and actual alerts take priority. On local pages, matched chat titles can be hidden under Other settings. When supported, Open chat uses the standalone CodexHost window on the host. Remote pages hide titles and navigation. The card and its identifiers live only in backend memory.
 
-Smart mode skips successful completions from known children. All events includes child threads. Completions plays successes only. Quiet hours follow the host clock. Manual previews still work when paused or in quiet hours.
+New installs alert for main chats only. Choose “Main chats only” to turn off subtasks, native subagents, unidentified tasks and the list restriction in one click. Expand a group to select its events. Global event switches override all groups. Use More filters for unclassified events or to restrict main chats to listed local links. Legacy Smart without local protection keeps unknown alerts and child failures and requests. Protected Smart selects main chats. Old Roots only keeps the list, Completions mutes other events and All retains subtasks. Back up settings before downgrading.
+
+Explicit native labels take priority over delegation links. Host 0.50.0 may omit native labels. A missing record does not establish a native subagent. When necessary, new Codex chats require a complete tree and a backend read-state record (temporary watchUnread, up to 1.3 seconds). Known local exclusions stay muted. Other engines rely on the Host delegation tree. Missing or late metadata may lead to missed or misclassified alerts. Quiet hours follow the host clock. Manual previews still work when paused or in quiet hours.
 
 The backend polls the bounded activity snapshot approximately every 650 ms. Very fast transitions, restarts, sleep and disconnections can skip events. It reads no conversation content, makes no outbound network requests and keeps automatically observed task identifiers in memory. Explicitly confirmed local links are stored with preferences. Preferences and imported PCM samples stay on the host. Both players use the same volume-adjusted PCM WAV. On Windows, a fixed PowerShell command reads it from standard input and calls .NET SoundPlayer. On macOS, the plugin writes it to a private temporary directory and runs `/usr/bin/afplay` directly without a shell. It removes the file and directory after playback, cancellation, failure or a 7.5-second playback timeout. Audio is not synchronized to the exact frame of a pet card.
 
 ## Build and test
+
+[Reporting a bug or contributing](CONTRIBUTING.md) · [MIT license](LICENSE)
 
 Use Node.js 22.19+ and Python 3.10+. No package installation is required.
 
@@ -86,4 +101,4 @@ node scripts/icon.mjs
 python scripts/package.py
 ```
 
-The ZIP, icon and checksum are written to `dist/0.5.1/`. For optional interaction tests, run `node --test tests/page.dom.mjs` with `jsdom` available to Node. This independent community project uses the MIT license. The eight original sounds were made with [Surge XT](https://surge-synth-team.org/surge-xt/faq/). `backend/sounds.json` stores the mono 22050 Hz PCM16 samples as Base64. `tests/sounds.json` pins the SHA-256 of each master WAV, the PCM payload and the default 70% playback. The synthesizer is only needed for sound design.
+The ZIP, icon and checksum are written to `dist/0.6.0/`. For optional interaction tests, run `node --test tests/page.dom.mjs` with `jsdom` available to Node. This independent community project uses the MIT license. The eight original sounds were made with [Surge XT](https://surge-synth-team.org/surge-xt/faq/). `backend/sounds.json` stores the mono 22050 Hz PCM16 samples as Base64. `tests/sounds.json` pins the SHA-256 of each master WAV, the PCM payload and the default 70% playback. The synthesizer is only needed for sound design.

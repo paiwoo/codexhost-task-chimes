@@ -1,5 +1,6 @@
 import { roots } from './roots.mjs';
-export const EVENTS = ['completed', 'approval', 'question', 'failed'];
+export const SCOPES = ['main', 'delegated', 'agent', 'unknown'];
+export const EVENTS = Object.freeze(['completed', 'approval', 'question', 'failed']);
 export const STYLES = ['clear', 'soft'];
 export const SOUNDS = ['builtin', 'custom', 'off'];
 export const SAMPLE_RATE = 22050;
@@ -8,7 +9,15 @@ export const DEFAULTS = Object.freeze({
   enabled: true,
   volume: 70,
   style: 'clear',
-  mode: 'smart',
+  main: true,
+  delegated: false,
+  agent: false,
+  unknown: false,
+  listedOnly: false,
+  mainEvents: EVENTS,
+  delegatedEvents: EVENTS,
+  agentEvents: EVENTS,
+  unknownEvents: EVENTS,
   rootLinks: '',
   merge: true,
   muteFocused: false,
@@ -37,7 +46,14 @@ export function validSetting(key, value) {
       return false;
     }
   }
-  if (key === 'mode') return ['strict', 'smart', 'all', 'complete'].includes(value);
+  if (key.endsWith('Events'))
+    return (
+      Array.isArray(value) &&
+      value.length > 0 &&
+      value.length <= EVENTS.length &&
+      new Set(value).size === value.length &&
+      value.every((k) => EVENTS.includes(k))
+    );
   if (key === 'from' || key === 'until')
     return typeof value === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
   return typeof value === 'boolean';
@@ -51,10 +67,35 @@ export function preferences(raw = {}) {
   }
   result.customWhenOff = EVENTS.filter(
     (kind) =>
-      result[kind] === 'off' && Array.isArray(raw?.customWhenOff) && raw.customWhenOff.includes(kind),
+      result[kind] === 'off' &&
+      Array.isArray(raw?.customWhenOff) &&
+      raw.customWhenOff.includes(kind),
   );
   if (result.from === result.until) result.quiet = false;
   return result;
+}
+
+// Decode old settings in memory. Only an explicit save writes the new format.
+export function loadSettings(raw, guarded = false) {
+  const p = preferences(raw);
+  if (!raw || Object.hasOwn(raw, 'main') || !Object.keys(raw).length) return p;
+  if (raw.mode === 'strict') return { ...p, listedOnly: true };
+  if (raw.mode === 'complete') {
+    for (const kind of EVENTS)
+      if (kind !== 'completed') Object.assign(p, changed(p, { [kind]: 'off' }));
+  }
+  if (!guarded) {
+    p.unknown = true;
+    p.delegated = true;
+    if (!['all', 'complete'].includes(raw.mode))
+      p.delegatedEvents = EVENTS.filter((k) => k !== 'completed');
+  }
+  return p;
+}
+export function allows(p, scope, kind) {
+  return (
+    SCOPES.includes(scope) && p[scope] && p[scope + 'Events'].includes(kind) && p[kind] !== 'off'
+  );
 }
 
 export function quietNow(prefs, now) {

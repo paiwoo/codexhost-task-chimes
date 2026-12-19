@@ -18,14 +18,14 @@ const until = async (fn) => {
   }
   assert.fail('UI did not settle');
 };
-async function setup(t, remote = false) {
+async function setup(t, remote = false, initial = { merge: false }) {
   const dom = new JSDOM('<main></main>', {
     url: remote ? 'https://demo.invalid/' : 'http://127.0.0.1/',
     pretendToBeVisual: true,
   });
   const root = dom.window.document.querySelector('main');
   const dataDir = await mkdtemp(join(tmpdir(), 'chimes-page-'));
-  let prefs = { merge: false },
+  let prefs = initial,
     view,
     theme,
     language,
@@ -184,7 +184,9 @@ test('desktop shell displays safe titles, resolves only the right alert and keep
 test('remote page never asks for titles or offers host navigation', async (t) => {
   const h = await setup(t, true);
   await h.notify();
-  assert.ok(h.calls.filter(([k]) => k === 'status').every(([, input]) => input.includeTitles === false));
+  assert.ok(
+    h.calls.filter(([k]) => k === 'status').every(([, input]) => input.includeTitles === false),
+  );
   assert.equal(h.$('.tc-recent strong').textContent, '任务完成');
   assert.equal(h.$('[data-open]'), null);
   assert.equal(h.$('[data-pref="hideTitles"]'), null);
@@ -242,9 +244,9 @@ test('volume drag, mute badge, quiet times and failure recovery', async (t) => {
   await until(() => h.prefs.quiet);
   change('[data-pref="from"]', '08:00');
   assert.equal($('[data-pref="from"]').value, '23:00');
-  click('[data-mode="complete"]');
-  await until(() => h.prefs.mode === 'complete');
-  assert.equal($('[data-alert="question"]').disabled, true);
+  click('[data-alert="question"]');
+  await until(() => h.prefs.question === 'off');
+  assert.equal($('[data-alert="question"]').disabled, false);
   h.fail = true;
   click('[data-style="soft"]');
   await until(() => $('.tc-message').textContent.includes('未能保存'));
@@ -293,15 +295,64 @@ test('large histories render on demand, keep all items reachable and drop old ti
 
 test('strict control confirms a local root and exposes missing tree risk', async (t) => {
   const h = await setup(t);
-  h.click('[data-mode=strict]');
-  await until(() => h.prefs.mode === 'strict');
+  h.click('.tc-extra summary');
+  h.click('[data-pref=listedOnly]');
+  await until(() => h.prefs.listedOnly);
   assert.equal(h.$('.tc-roots').hidden, false);
   const url = 'thread://00000000-0000-4000-8000-000000000001?hostId=local';
   h.change('.tc-roots textarea', url, 'input');
   h.click('[data-action=roots]');
   await until(() => h.prefs.rootLinks === url);
   assert.ok(h.$('.tc-roots small').textContent);
-  h.click('[data-mode=smart]');
-  await until(() => h.prefs.mode === 'smart');
+  h.click('[data-pref=listedOnly]');
+  await until(() => !h.prefs.listedOnly);
   assert.equal(h.plays.length, 0);
+});
+test('main-only out of box, per-group exceptions and global mute are visible without modes', async (t) => {
+  const h = await setup(t, false, {});
+  const { $, click } = h;
+  assert.match($('.tc-scope-title').textContent, /只提醒主会话/);
+  assert.equal($('[data-mode]'), null);
+  assert.equal($('[data-pref=main]').checked, true);
+  assert.equal($('[data-pref=agent]').checked, false);
+  assert.equal($('[data-pref=delegated]').checked, false);
+  click('[data-pref=delegated]');
+  click('[data-expand=delegated]');
+  for (const k of ['completed', 'approval', 'question'])
+    click('[data-group=delegated][value=' + k + ']');
+  await until(() => h.prefs.delegatedEvents?.length === 1);
+  assert.deepEqual(h.prefs.delegatedEvents, ['failed']);
+  assert.match($('[data-expand=delegated]').textContent, /运行失败/);
+  click('[data-pref=delegated]');
+  await until(() => !h.prefs.delegated);
+  click('[data-pref=delegated]');
+  await until(() => h.prefs.delegated);
+  assert.deepEqual(h.prefs.delegatedEvents, ['failed']);
+  click('[data-alert=failed]');
+  await until(() => h.prefs.failed === 'off');
+  assert.ok($('[data-group=delegated][value=failed]').disabled);
+  click('[data-expand=delegated]');
+  assert.ok($('[data-picks=delegated]').hidden);
+  h.language('en-US');
+  assert.ok($('[data-expand=agent]').textContent.includes('Native subagents'));
+  assert.equal(h.plays.length, 0);
+});
+test('one click turns off unknown, agent and delegated alerts while retaining personal choices', async (t) => {
+  const h = await setup(t, false, { mode: 'smart', style: 'soft', volume: 47, merge: false });
+  const { $, click } = h;
+  assert.ok($('[data-pref=unknown]').checked);
+  click('[data-action=mainOnly]');
+  await until(() => h.prefs.main === true);
+  assert.equal(h.prefs.unknown, false);
+  assert.equal(h.prefs.agent, false);
+  assert.equal(h.prefs.delegated, false);
+  assert.equal(h.prefs.style, 'soft');
+  assert.equal(h.prefs.volume, 47);
+  assert.equal(h.prefs.merge, false);
+  click('.tc-extra summary');
+  click('[data-pref=listedOnly]');
+  await until(() => h.prefs.listedOnly);
+  h.change('.tc-roots textarea', 'pending', 'input');
+  h.language('en');
+  assert.equal($('.tc-roots textarea').value, 'pending');
 });

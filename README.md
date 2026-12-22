@@ -71,6 +71,8 @@
 
 八段内置声音用 [Surge XT](https://surge-synth-team.org/surge-xt/faq/) 独立制作。音频样本随插件离线提供，无需安装合成器。
 
+本项目的代码、八段内置音效、插件图标及截图中的原创部分均可按 [MIT 许可](LICENSE) 单独复用，分发时请保留版权和许可声明。用户导入的音频和第三方标识按各自授权使用。
+
 ## 使用反馈
 
 没响时，先确认主机可以试听，再看对应的任务类型、事件、勿扰时间和聚焦设置。最近提醒只记录播放成功的批次。反馈时写明 Host 和插件版本、系统、入口、任务类型、预期和实际结果即可。请遮住会话名、路径和标识。截图中的任务均为示例。
@@ -102,3 +104,5 @@ python scripts/package.py
 ```
 
 The ZIP, icon and checksum are written to `dist/0.6.0/`. For optional interaction tests, run `node --test tests/page.dom.mjs` with `jsdom` available to Node. This independent community project uses the MIT license. The eight original sounds were made with [Surge XT](https://surge-synth-team.org/surge-xt/faq/). `backend/sounds.json` stores the mono 22050 Hz PCM16 samples as Base64. `tests/sounds.json` pins the SHA-256 of each master WAV, the PCM payload and the default 70% playback. The synthesizer is only needed for sound design.
+
+The [MIT license](LICENSE) covers the code, all eight built-in sounds, the extension icon and our original work in the screenshots. You can reuse these assets separately. Include the copyright and license notices when redistributing them. Imported audio and third-party marks remain subject to their own terms.

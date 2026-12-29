@@ -28,6 +28,9 @@ export function hostPlayer(platform = process.platform) {
 
 export const activate = (ctx) => start(ctx, hostPlayer());
 
+const VERIFY_MS = 5000;
+const MAX_EVENTS = 128;
+
 export async function start(ctx, player, interval = 650) {
   const cursor = new Cursor(),
     views = new Views();
@@ -46,7 +49,20 @@ export async function start(ctx, player, interval = 650) {
   const excluded = new Set(evidence?.children ?? []);
   const ordinary = new Set(evidence?.ordinary ?? []);
   const guarded = Boolean(evidence?.requireEvidence);
-  let checking,
+  const checks = new Set();
+  // Automatic alerts only. No notification keys, thread IDs, titles or audio in diagnostics.
+  const diagnostics = [];
+  function received(kind, receivedAt) {
+    const trace = { kind, receivedAt, stage: 'received' };
+    diagnostics.unshift(trace);
+    if (diagnostics.length > 12) diagnostics.pop();
+    return trace;
+  }
+  function filtered(item, reason) {
+    Object.assign(item.trace, { stage: 'filtered', reason, finishedAt: Date.now() });
+    return false;
+  }
+  let waiting = [],
     sessions = new Map(),
     listed = new Set();
   const file = join(ctx.dataDir, 'custom.pcm');
@@ -85,6 +101,7 @@ export async function start(ctx, player, interval = 650) {
     custom: clip !== null,
     clipSeconds: clip ? clip.length / (2 * SAMPLE_RATE) : 0,
     audioError,
+    diagnostics: diagnostics.map((trace) => ({ ...trace })),
     recent: recent.list(!prefs.hideTitles && input?.includeTitles === true),
     damaged,
     watching: [...views.clients.values()].some((view) => Date.now() - view.at < 90000 && view.tree),
@@ -98,10 +115,11 @@ export async function start(ctx, player, interval = 650) {
   function cancelActive() {
     if (!active || active.cancelled) return;
     active.cancelled = true;
+    for (const item of active.batch ?? []) filtered(item, 'cancelled');
     player.stop();
   }
   function play(kind, preview, batch) {
-    const job = { preview, cancelled: false };
+    const job = { preview, batch, cancelled: false };
     active = job;
     job.done = run(job, kind, batch);
     return job.done;
@@ -120,6 +138,12 @@ export async function start(ctx, player, interval = 650) {
       active = undefined;
       if (!stopped && !job.cancelled) {
         last = { kind, manual: !!preview, at, ok };
+        if (!preview) {
+          const stage = ok ? 'playerOk' : 'playerFailed';
+          const finishedAt = Date.now();
+          for (const item of batch)
+            Object.assign(item.trace, { stage, finishedAt, batchSize: batch.length });
+        }
         if (!preview && history === recent) {
           audioError = !ok;
           if (ok) recent.remember(batch, at);
@@ -129,23 +153,29 @@ export async function start(ctx, player, interval = 650) {
     }
     return job.cancelled ? 'paused' : ok ? 'played' : 'failed';
   }
-  function pump() {
+  function pump(fresh = false) {
     if (stopped || active || mergeTimer || !pending.length) return;
+    // During merging or another playback the event may disappear or acquire a parent.
+    // Pull the next poll forward rather than racing a second activity read.
+    if (!fresh && (pending.some((n) => n.deferred) || waiting.some((n) => n.checked))) {
+      if (timer && connection === 'listening') {
+        clearTimeout(timer);
+        void check();
+      }
+      return;
+    }
     const now = new Date(),
       current = views.state(now.getTime());
-    pending = pending.filter(
-      (n) =>
-        scopeOf(n.threadId, current, n.checked) === n.scope &&
-        now.getTime() - n.at < 15000 &&
-        eligible(n, prefs, current, now),
-    );
+    pending = pending.filter((n) => keep(n, current, now));
     if (!pending.length) return;
     const batch = pending.splice(0, prefs.merge ? pending.length : 1);
     void play(prioritize(batch).kind, null, batch);
   }
   function clearQueue() {
-    checking?.abort();
-    checking = undefined;
+    for (const item of [...waiting, ...pending]) filtered(item, 'cancelled');
+    for (const request of checks) request.abort();
+    checks.clear();
+    waiting = [];
     clearTimeout(mergeTimer);
     mergeTimer = undefined;
     pending = [];
@@ -178,8 +208,10 @@ export async function start(ctx, player, interval = 650) {
     const child = s?.parentThreadId || view.children.has(id);
     if (native.has(id) || nativeAgent(s)) return 'agent';
     if (child) return 'delegated';
-    if (prefs.listedOnly)
+    if (prefs.listedOnly) {
+      if (!view.ready && listed.has(id.toLowerCase())) return 'waitingTree';
       return confirmed(id, listed, view.ready, view.children, s) ? 'main' : null;
+    }
     if (s && ordinary.has(digest(id))) return 'main';
     if (!view.ready || !s?.harness?.id) return 'unknown';
     if (s.harness.id !== 'codex') return 'main';
@@ -194,8 +226,43 @@ export async function start(ctx, player, interval = 650) {
         n.revision === item.revision,
     );
   }
+  function keep(item, view, now, snapshot) {
+    if (now.getTime() - item.at >= (item.deferred ? VERIFY_MS : 15000))
+      return filtered(item, 'expired');
+    if (item.deferred && snapshot && !stillPresent(item, snapshot)) return filtered(item, 'withdrawn');
+    if (!audible(item, prefs, view, now)) return filtered(item, 'muted');
+    if (item.scope) {
+      const scope = scopeOf(item.threadId, view, item.checked);
+      if (scope !== item.scope || !eligible(item, prefs, view, now))
+        return filtered(item, scope === 'agent' || scope === 'delegated' ? scope : 'cancelled');
+    }
+    return true;
+  }
+  // A receipt belongs only to the events in this request. Never reuse it for a later turn.
+  function verify(items, allowUnknown = false) {
+    if (!items.length) return;
+    const request = new AbortController();
+    checks.add(request);
+    for (const item of items) item.request = request;
+    const ids = items.map((item) => item.threadId);
+    // Preserve the original short wait when the user explicitly selected unknowns only.
+    const budget = allowUnknown ? undefined : items[0].at + VERIFY_MS - lastRead;
+    void readEvidence(ctx.activity, ids, request.signal, budget).then((found) => {
+      checks.delete(request);
+      if (request.signal.aborted) return;
+      for (const item of items) {
+        item.request = undefined;
+        item.checked = found.has(item.threadId);
+        item.fallback = allowUnknown && !item.checked;
+        item.retryAt = Date.now() + 650;
+      }
+    });
+  }
   async function check() {
+    timer = undefined;
     try {
+      // Require a fresh activity snapshot after each receipt, even at unchanged revision.
+      const confirmedBeforeRead = new Set(waiting.filter((n) => n.checked));
       const snapshot = await ctx.activity.read();
       if (stopped) return;
       const now = new Date();
@@ -215,74 +282,73 @@ export async function start(ctx, player, interval = 650) {
       connection = 'listening';
       errors = 0;
       lastRead = now.getTime();
-      let view = views.state(lastRead);
+      const view = views.state(lastRead);
       observeSessions(snapshot);
-      pending = pending.filter(
-        (n) =>
-          scopeOf(n.threadId, view, n.checked) === n.scope &&
-          (!n.checked || stillPresent(n, snapshot)),
-      );
-      if (!added.length) return;
-      const batch = added
-        .filter((n) => audible(n, prefs, view, now))
-        .map((n) => ({ ...n, scope: scopeOf(n.threadId, view) }));
-      const candidates = batch
-        .filter(
-          (n) =>
-            n.scope === 'verify' &&
-            allows(prefs, 'main', n.kind) !== allows(prefs, 'unknown', n.kind),
-        )
-        .map((n) => n.threadId);
-      let verified = new Set(),
-        latest = snapshot;
-      if (candidates.length && typeof ctx.activity.watchUnread === 'function') {
-        const request = new AbortController();
-        checking = request;
-        try {
-          verified = await readEvidence(ctx.activity, candidates, request.signal);
-          if (stopped || request.signal.aborted) return;
-          // Recheck identity and the same event without consuming the next poll's revision.
-          latest = await ctx.activity.read();
-          if (stopped || request.signal.aborted) return;
-          if (
-            latest?.epoch !== snapshot.epoch ||
-            !Number.isSafeInteger(latest.revision) ||
-            latest.revision < snapshot.revision ||
-            !Array.isArray(latest.notifications) ||
-            Date.now() - lastRead >= 15000
-          ) {
-            clearQueue();
-            return;
-          }
-          observeSessions(latest);
-        } finally {
-          if (checking === request) checking = undefined;
-        }
-      }
-      const atPlayback = new Date();
-      view = views.state(atPlayback.getTime());
+      pending = pending.filter((n) => keep(n, view, now, snapshot));
+      const before = pending.length;
+      const batch = waiting;
+      waiting = [];
+      for (const { threadId, key, revision, kind } of added)
+        batch.push({ threadId, key, revision, kind, at: lastRead, trace: received(kind, lastRead) });
+      const candidates = [], unknownOnly = [];
       for (const item of batch) {
-        const id = item.threadId,
-          checked = verified.has(id);
-        if (!item.scope || scopeOf(id, view) !== item.scope) continue;
-        if (latest !== snapshot && !stillPresent(item, latest)) continue;
+        if (!keep(item, view, now, snapshot)) continue;
+        const id = item.threadId;
+        const checked = confirmedBeforeRead.has(item);
         const scope = scopeOf(id, view, checked);
-        if (eligible({ ...item, scope }, prefs, view, atPlayback))
-          pending.push({
-            ...entry(item, sessions.get(id), lastRead),
-            scope,
-            checked,
-            ...(checked ? { revision: item.revision, key: item.key } : {}),
-          });
+        if (!scope || (item.deferred && (scope === 'agent' || scope === 'delegated'))) {
+          filtered(item, scope ?? 'excluded');
+          continue;
+        }
+        const main = allows(prefs, 'main', item.kind);
+        const unknown = allows(prefs, 'unknown', item.kind);
+        const needsTree = main && (scope === 'waitingTree' || (scope === 'unknown' && !unknown));
+        const needsReceipt =
+          scope === 'verify' &&
+          main !== unknown &&
+          !item.fallback &&
+          typeof ctx.activity.watchUnread === 'function';
+        if (needsTree || needsReceipt) {
+          if (waiting.length >= MAX_EVENTS) {
+            filtered(item, 'capacity');
+            continue;
+          }
+          item.trace.reason = needsTree ? 'waitingTree' : 'waitingReceipt';
+          item.deferred = true;
+          waiting.push(item);
+          if (needsReceipt && !item.request && !item.checked && (item.retryAt ?? 0) <= lastRead)
+            (unknown ? unknownOnly : candidates).push(item);
+          continue;
+        }
+        if (!eligible({ ...item, scope }, prefs, view, now)) {
+          filtered(item, scope === 'verify' ? 'noCheck' : scope);
+          continue;
+        }
+        delete item.trace.reason;
+        Object.assign(item.trace, { stage: 'queued', queuedAt: lastRead });
+        pending.push({
+          ...entry(item, sessions.get(id), item.at),
+          trace: item.trace,
+          scope,
+          checked,
+          ...(item.deferred ? { deferred: true, revision: item.revision, key: item.key } : {}),
+        });
       }
-      pending = pending.slice(-128);
+      for (const request of checks) {
+        if (!waiting.some((n) => n.request === request)) request.abort();
+      }
+      verify(candidates);
+      verify(unknownOnly, true);
+      const queued = pending.length > before;
+      while (pending.length > MAX_EVENTS) filtered(pending.shift(), 'capacity');
       if (pending.length && active?.preview) cancelActive();
-      if (pending.length && prefs.merge && !mergeTimer && (!active || active.preview)) {
+      // Items confirmed inside the first merge window join it without starting a second one.
+      if (!before && queued && prefs.merge && !mergeTimer && (!active || active.preview)) {
         mergeTimer = setTimeout(() => {
           mergeTimer = undefined;
           pump();
         }, 240);
-      } else pump();
+      } else pump(true);
     } catch {
       connection = 'retrying';
       errors++;

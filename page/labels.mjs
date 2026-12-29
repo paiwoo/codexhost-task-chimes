@@ -126,6 +126,25 @@ export const text = {
     'Custom clip unavailable. Using the current style until you reimport it.',
   ],
   recent: ['最近提醒', 'Latest alert'],
+  diagnostics: ['提醒诊断', 'Alert diagnostics'],
+  diagnosticsHint: [
+    '只在内存中保留最近 12 条自动提醒。播放器返回成功仅表示程序正常结束，无法确认你是否听到声音。',
+    'The last 12 automatic alerts stay in memory. A successful return means the player finished normally. It cannot confirm you heard the sound.',
+  ],
+  noAlerts: ['还没有收到新事件', 'No new events yet'],
+  received: ['已收到', 'Received'],
+  filtered: ['已过滤', 'Filtered'],
+  queued: ['已排队', 'Queued'],
+  playerOk: ['播放器返回成功', 'Player returned successfully'],
+  playerFailed: ['播放器返回失败', 'Player returned an error'],
+  grouped: ['合并 {n} 条', '{n} grouped'],
+  waitingReceipt: ['等待身份确认', 'Waiting for identity'],
+  muted: ['静音或提醒已关闭', 'Muted or disabled'],
+  expired: ['等待超时', 'Timed out'],
+  withdrawn: ['通知已撤回或更新', 'Alert withdrawn or updated'],
+  cancelled: ['提醒条件已变化', 'Alert conditions changed'],
+  capacity: ['队列已满', 'Queue full'],
+  restricted: ['不在提醒范围内', 'Outside the selected scope'],
   history: ['更早的提醒', 'Earlier alerts'],
   loadMore: ['显示更多提醒', 'Show more alerts'],
   more: ['同批还有 {n} 条提醒', '{n} more in this batch'],
@@ -156,3 +175,13 @@ export const text = {
   saving: ['正在保存…', 'Saving…'],
   noEvents: ['所选任务没有开启任何提醒事件。', 'No events enabled for the selected tasks.'],
 };
+
+export function diagnosticLine(item, t) {
+  const steps = [t('received')];
+  if (item.queuedAt != null) steps.push(t('queued'));
+  if (item.stage !== 'received' && item.stage !== 'queued') steps.push(t(item.stage));
+  if (item.reason) steps.push(t(item.reason === 'excluded' ? 'restricted' : item.reason));
+  if (item.batchSize > 1) steps.push(t('grouped').replace('{n}', item.batchSize));
+  const time = new Date(item.receivedAt).toTimeString().slice(0, 8);
+  return [time, t(item.kind), steps.join(' → ')].join(' · ');
+}

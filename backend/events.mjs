@@ -98,13 +98,22 @@ export class Views {
 }
 
 export function nativeAgent(s) {
-  return !!(
+  if (
     s?.source?.subAgent ||
     s?.source?.subagent ||
     s?.isSubAgent ||
     s?.isSubagent ||
     s?.source === 'subAgent' ||
     s?.source === 'subagent'
+  ) return true;
+  // Host #2520 supplies native identity on raw Codex activity, independently of watchTree.
+  if (s?.harness?.id !== 'codex') return false;
+  const parent = typeof s.parentThreadId === 'string' && s.parentThreadId.trim();
+  const role = typeof s.agentRole === 'string' && s.agentRole.trim();
+  return Boolean(
+    (parent && parent !== s.threadId) ||
+    (typeof s.agentNickname === 'string' && s.agentNickname.trim()) ||
+    (role && role.toLowerCase() !== 'default')
   );
 }
 export function audible(event, prefs, views, date) {

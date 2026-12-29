@@ -39,7 +39,7 @@ const until = async (fn, ms = 900) => {
 };
 async function sandbox(
   t,
-  { preferences = {}, tree = true, withFilter = true, support = true } = {},
+  { preferences = {}, tree = true, withFilter = true, support = true, interval = 12 } = {},
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'chime-evidence-'));
   if (withFilter) await writeFile(join(dir, key), config);
@@ -96,7 +96,7 @@ async function sandbox(
       },
       stop() {},
     },
-    12,
+    interval,
   );
   t.after(async () => {
     await f.stop();
@@ -123,6 +123,121 @@ async function sandbox(
   await until(() => f.status().connection === 'listening');
   return f;
 }
+
+test('a 1.6s read receipt confirms the first turn once without delaying a known main chat', async (t) => {
+  const f = await sandbox(t);
+  f.publish([local(fresh)], [alert(fresh)]);
+  await until(() => !!f.reply);
+  const reply = f.reply;
+  assert.equal(f.status().diagnostics[0].stage, 'received');
+  assert.equal(f.status().diagnostics[0].reason, 'waitingReceipt');
+  const receipt = delay(1600).then(() => reply({ [fresh]: false }));
+  f.publish([local(fresh), local(known)], [alert(fresh), alert(known, 'approval', 3)]);
+  await delay(300);
+  const early = f.status().recent.map((b) => b.items[0].kind);
+  await receipt;
+  await delay(140);
+  assert.deepEqual(f.status().recent.map((b) => b.items[0].kind), ['completed', 'approval']);
+  assert.deepEqual(early, ['approval']);
+  assert.equal(f.played.length, 2);
+  assert.equal(f.unwatched, 1);
+});
+
+test('tree 1s late releases only the main turn, never late delegation or native identity', async (t) => {
+  const f = await sandbox(t, { tree: false });
+  f.onSubscribe = (list, cb) => cb(Object.fromEntries(list.map((id) => [id, true])));
+  const sessions = [local(fresh), local(child), local(native)];
+  f.publish(sessions, [alert(fresh), ...all(child), ...all(native)]);
+  await delay(1000);
+  assert.deepEqual(f.requests, []);
+  assert.equal(f.played.length, 0);
+  assert.equal(f.status().diagnostics[0].reason, 'waitingTree');
+  f.sessions = [local(fresh), local(child), local(native, { agentNickname: 'Worker' })];
+  f.tree(); // Same activity revision. Only the tree identifies the delegated child.
+  await delay(140);
+  assert.deepEqual(f.requests, [[fresh]]);
+  assert.equal(f.played.length, 1);
+  const traces = f.status().diagnostics;
+  for (const reason of ['delegated', 'agent'])
+    assert.equal(traces.filter((n) => n.stage === 'filtered' && n.reason === reason).length, 4);
+  f.publish(sessions, [{ ...alert(fresh), revision: 6 }, alert(fresh, 'failed', 7)]);
+  await delay(130);
+  assert.equal(f.played.length, 2);
+  assert.equal(f.status().last.kind, 'failed');
+});
+
+test('a late tree also rechecks explicitly listed chats, with no override for listed children', async (t) => {
+  const f = await sandbox(t, {
+    tree: false,
+    preferences: {
+      mode: 'strict',
+      rootLinks: [fresh, child].map((id) => 'thread://' + id + '?hostId=local').join(' '),
+    },
+  });
+  f.publish([local(fresh), local(child), local(unknown)], [alert(fresh), alert(child), alert(unknown)]);
+  await until(() => f.status().diagnostics.length === 3);
+  assert.equal(f.played.length, 0);
+  f.tree();
+  await delay(100);
+  assert.deepEqual(f.requests, []);
+  assert.equal(f.played.length, 1);
+  assert.deepEqual(f.status().diagnostics.map((n) => n.stage), ['filtered', 'filtered', 'playerOk']);
+});
+
+test('one burst merges an immediately known main chat and a Codex receipt before the next poll', async (t) => {
+  const f = await sandbox(t, { preferences: { merge: true }, interval: 650 });
+  f.onSubscribe = ([id], reply) => reply({ [id]: true });
+  f.publish(
+    [local(known, { harness: { id: 'claude' } }), local(fresh)],
+    [alert(known), alert(fresh, 'failed', 3)],
+  );
+  await until(() => f.unwatched === 1, 1500);
+  await delay(400);
+  assert.equal(f.played.length, 1);
+  assert.equal(f.status().recent[0].items.length, 2);
+  assert.equal(f.status().last.kind, 'failed');
+  assert.deepEqual(f.status().diagnostics.map((n) => n.batchSize), [2, 2]);
+  await delay(750);
+  assert.equal(f.played.length, 1);
+});
+
+test('a withdrawn turn or late native marker in the merge window cancels playback before the next poll', async (t) => {
+  const f = await sandbox(t, { preferences: { merge: true }, interval: 650 });
+  f.onSubscribe = ([id, second], cb) => cb({ [id]: true, [second]: false });
+  f.publish([local(fresh), local(native)], [alert(fresh), alert(native)]);
+  await until(() => f.unwatched === 1);
+  const reads = f.reads;
+  await until(() => f.reads > reads);
+  f.publish([local(native, { agentRole: 'worker' })], [alert(native)]);
+  await delay(360);
+  assert.equal(f.played.length, 0);
+  assert.deepEqual(f.status().diagnostics.map((n) => n.reason), ['agent', 'withdrawn']);
+});
+
+test('late evidence cannot revive an expired task or an identical key in a new epoch', async (t) => {
+  const f = await sandbox(t);
+  f.publish([local(fresh)], [alert(fresh)]);
+  await until(() => !!f.reply);
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  t.mock.timers.tick(5100);
+  f.reply({ [fresh]: true });
+  await delay(65);
+  assert.equal(f.status().diagnostics[0].reason, 'expired');
+  assert.equal(f.played.length, 0);
+  f.epoch = 'two';
+  await delay(50);
+  assert.equal(f.played.length, 0);
+  assert.equal(f.unwatched, 1);
+});
+
+test('unknown-only opt-in still applies to a null-only receipt after the original grace period', async (t) => {
+  const f = await sandbox(t, { preferences: { main: false, unknown: true } });
+  f.publish([local(fresh)], [alert(fresh)]);
+  await until(() => !!f.reply);
+  await delay(1500);
+  assert.equal(f.played.length, 1);
+  assert.equal(f.unwatched, 1);
+});
 
 test('protected Smart accepts a new local Codex thread with an authoritative receipt, never writes an ID', async (t) => {
   const f = await sandbox(t);
@@ -188,6 +303,33 @@ test('explicit parent arriving during the read suppresses every kind, even with 
   assert.equal(f.unwatched, 1);
 });
 const all = (id, base = 2) => EVENTS.map((k, i) => alert(id, k, base + i));
+test('Host native activity and tree delegation obey separate switches for all four events', async (t) => {
+  const f = await sandbox(t, { preferences: { main: false, delegated: true, agent: false } });
+  const sessions = [
+    local(child, { title: 'Gauss' }), // Delegation reported only by the client tree.
+    local(native, { parentThreadId: known }),
+    local(unknown, { agentNickname: 'Gauss' }),
+    local(fresh, { agentRole: 'reviewer' }),
+  ];
+  const batch = (base) => sessions.flatMap((s) => all(s.threadId, base));
+  const drain = async () => {
+    const start = f.reads;
+    await until(() => f.reads >= start + 3);
+    assert.equal(f.status().connection, 'listening');
+  };
+  f.publish(sessions, batch(2));
+  await drain();
+  assert.equal(f.played.length, 4);
+  await f.change({ delegated: false, agent: true });
+  f.publish(sessions, batch(6));
+  await drain();
+  assert.equal(f.played.length, 16);
+  await f.change({ main: true, agent: false });
+  f.publish(sessions.map((s) => local(s.threadId)), batch(10));
+  await drain();
+  assert.equal(f.played.length, 16);
+  assert.deepEqual(f.requests, []);
+});
 test('fresh and protected upgrades only select main, old custom and muted sources survive', () => {
   assert.deepEqual(loadSettings({}), DEFAULTS);
   assert.deepEqual(loadSettings({ mode: 'smart' }, true), DEFAULTS);

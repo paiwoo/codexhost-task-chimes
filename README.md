@@ -53,9 +53,9 @@
 
 新安装默认只提醒主会话。旧版启用本机保护的智能设置按主会话迁移。未启用保护的旧智能设置保留已知子任务失败、审批和提问，以及归属不明的提醒。旧「仅完成」关闭其他三类事件，旧「全部」保留原来的子任务范围，旧「严格一级」保留指定列表。旧模式均不自动开启原生子智能体。快捷按钮取消列表限制但保留链接和各类事件选择。回退旧版前请备份配置，旧版不能理解分组选择。
 
-宿主明确标注的原生子智能体优先归入该类。CodexHost 委派关系用于识别子任务及其下级。新 Codex 会话需有完整会话树和原生读取状态记录，已读和未读都可作为证据。插件只在有新事件且需要区分主会话和未知时临时订阅后台 watchUnread，最多等 1.3 秒。没有状态不能证明是子智能体，归为未知。其他已识别的引擎依据完整委派树判断，宿主未披露的内部关系仍可能导致误判。0.50.0 活动摘要缺少可靠原生子智能体标记，单独开启该项可能没有声音。树不全、摘要缺失或状态超时可能漏报。已核实的本机普通名单继续可用。原有 native-visibility-v1.json 排除名单始终静音，文件不随包分发。
+宿主明确标注的原生子智能体优先归入该类。CodexHost 委派关系用于识别子任务及其下级。新 Codex 会话需有完整会话树和原生读取状态记录，已读和未读都可作为证据。插件只在有新事件且需要区分主会话和未知时临时订阅后台 watchUnread，最多等 5 秒。没有状态不能证明是子智能体，归为未知。其他已识别的引擎依据完整委派树判断，宿主未披露的内部关系仍可能导致误判。0.50.0 活动摘要缺少可靠原生子智能体标记，单独开启该项可能没有声音。树不全、摘要缺失或状态超时可能漏报。设置页的提醒诊断会区分已收到、已过滤、已排队和播放器返回结果，但播放器返回成功不能证明实际听见。已核实的本机普通名单继续可用。原有 native-visibility-v1.json 排除名单始终静音，文件不随包分发。
 
-插件约每 650 毫秒检查一次共享后台的任务摘要。首次启动、主机重启或中断超过 30 秒后，已有通知视为历史。任务完成指一轮成功结束，不一定代表整个项目结束。短时间内连续开新轮次、电脑休眠或 Host 停止时，部分事件可能无法获取。队列超出 128 条或等待超过 15 秒会丢弃旧提醒。
+插件约每 650 毫秒检查一次共享后台的任务摘要。首次启动、主机重启或中断超过 30 秒后，已有通知视为历史。任务完成指一轮成功结束，不一定代表整个项目结束。短时间内连续开新轮次、电脑休眠或 Host 停止时，部分事件可能无法获取。待确认事件最多等待 5 秒，普通播放队列最多保留 128 条且单条等待超过 15 秒会丢弃。
 
 宠物和声音读取同一个活动来源，各自决定是否提醒。两者可能有时间差。隐藏宠物或关闭卡片不会关闭声音。退出 Host 后台或停用插件会停止监听。
 
@@ -87,7 +87,7 @@ The latest alert card shows up to five batches of successfully played notificati
 
 New installs alert for main chats only. Choose “Main chats only” to turn off subtasks, native subagents, unidentified tasks and the list restriction in one click. Expand a group to select its events. Global event switches override all groups. Use More filters for unclassified events or to restrict main chats to listed local links. Legacy Smart without local protection keeps unknown alerts and child failures and requests. Protected Smart selects main chats. Old Roots only keeps the list, Completions mutes other events and All retains subtasks. Back up settings before downgrading.
 
-Explicit native labels take priority over delegation links. Host 0.50.0 may omit native labels. A missing record does not establish a native subagent. When necessary, new Codex chats require a complete tree and a backend read-state record (temporary watchUnread, up to 1.3 seconds). Known local exclusions stay muted. Other engines rely on the Host delegation tree. Missing or late metadata may lead to missed or misclassified alerts. Quiet hours follow the host clock. Manual previews still work when paused or in quiet hours.
+Explicit native labels take priority over delegation links. Host 0.50.0 may omit native labels. A missing record does not establish a native subagent. When necessary, new Codex chats require a complete tree and a backend read-state record (temporary watchUnread, up to 5 seconds). Known local exclusions stay muted. Other engines rely on the Host delegation tree. Missing or late metadata may lead to missed or misclassified alerts. The settings page includes an in-memory alert diagnostic that separates receipt, filtering, queueing and player return status. A successful player return cannot confirm that the sound was heard. Quiet hours follow the host clock. Manual previews still work when paused or in quiet hours.
 
 The backend polls the bounded activity snapshot approximately every 650 ms. Very fast transitions, restarts, sleep and disconnections can skip events. It reads no conversation content, makes no outbound network requests and keeps automatically observed task identifiers in memory. Explicitly confirmed local links are stored with preferences. Preferences and imported PCM samples stay on the host. Both players use the same volume-adjusted PCM WAV. On Windows, a fixed PowerShell command reads it from standard input and calls .NET SoundPlayer. On macOS, the plugin writes it to a private temporary directory and runs `/usr/bin/afplay` directly without a shell. It removes the file and directory after playback, cancellation, failure or a 7.5-second playback timeout. Audio is not synchronized to the exact frame of a pet card.
 
@@ -103,6 +103,6 @@ node scripts/icon.mjs
 python scripts/package.py
 ```
 
-The ZIP, icon and checksum are written to `dist/0.6.0/`. For optional interaction tests, run `node --test tests/page.dom.mjs` with `jsdom` available to Node. This independent community project uses the MIT license. The eight original sounds were made with [Surge XT](https://surge-synth-team.org/surge-xt/faq/). `backend/sounds.json` stores the mono 22050 Hz PCM16 samples as Base64. `tests/sounds.json` pins the SHA-256 of each master WAV, the PCM payload and the default 70% playback. The synthesizer is only needed for sound design.
+The ZIP, icon and checksum are written to `dist/<version>/`. For optional interaction tests, run `node --test tests/page.dom.mjs` with `jsdom` available to Node. This independent community project uses the MIT license. The eight original sounds were made with [Surge XT](https://surge-synth-team.org/surge-xt/faq/). `backend/sounds.json` stores the mono 22050 Hz PCM16 samples as Base64. `tests/sounds.json` pins the SHA-256 of each master WAV, the PCM payload and the default 70% playback. The synthesizer is only needed for sound design.
 
 The [MIT license](LICENSE) covers the code, all eight built-in sounds, the extension icon and our original work in the screenshots. You can reuse these assets separately. Include the copyright and license notices when redistributing them. Imported audio and third-party marks remain subject to their own terms.

@@ -158,6 +158,17 @@
 .tc .tc-other small {
   margin-top: 2px;
 }
+.tc .tc-diagnostics {
+  border-top: 1px solid var(--line);
+}
+.tc .tc-trace {
+  margin: 8px 0;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  line-height: 1.8;
+}
 .tc .tc-hit {
   display: flex;
   align-items: center;

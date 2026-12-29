@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as wait } from 'node:timers/promises';
 import { entry, Recent } from '../backend/recent.mjs';
 import { start } from '../backend/index.mjs';
+import { diagnosticLine, text } from '../page/labels.mjs';
 import { changed, preferences, sourceFor } from '../shared/options.mjs';
 
 const event = (revision, kind, threadId) => ({ revision, kind, threadId, key: `fake-${revision}` });
@@ -64,6 +65,42 @@ async function fixture(t, merge = false) {
       (state = { epoch, revision: notifications.at(-1)?.revision ?? 0, notifications, sessions }),
   };
 }
+
+test('automatic diagnostics separate filtering, queue and player results without private fields', async (t) => {
+  const h = await fixture(t);
+  h.view({ id: 'web', focus: '', tree: true, complete: true, children: ['child-private'] });
+  const diag = () => h.status().diagnostics;
+  h.send(
+    [event(1, 'completed', 'child-private'), event(2, 'approval', 'main-private')],
+    [session('main-private', 'private title')],
+  );
+  await settle(() => h.plays.length === 1);
+  assert.deepEqual(diag().map((n) => n.stage), ['queued', 'filtered']);
+  assert.equal(diag()[1].reason, 'delegated');
+  assert.ok(diag()[0].queuedAt >= diag()[0].receivedAt);
+  const queued = diag();
+  h.plays[0](true);
+  await settle(() => diag()[0].stage === 'playerOk');
+  assert.equal(queued[0].stage, 'queued');
+  h.send([event(3, 'failed', 'main-private')]);
+  await settle(() => h.plays.length === 2);
+  h.plays[1](false);
+  await settle(() => diag()[0].stage === 'playerFailed');
+  assert.deepEqual(diag().map((n) => n.stage), ['playerFailed', 'playerOk', 'filtered']);
+  assert.ok(diag()[0].finishedAt >= diag()[0].queuedAt);
+  assert.doesNotMatch(JSON.stringify(diag()), /private|fake-|threadId|title|heard/i);
+});
+
+test('settings describe player return codes and distinguish a filtered child in both languages', () => {
+  const zh = (key) => text[key][0];
+  const en = (key) => text[key][1];
+  const event = { kind: 'completed', receivedAt: 1000, queuedAt: 1600, stage: 'playerOk', batchSize: 2 };
+  assert.match(diagnosticLine(event, zh), /任务完成.*已收到.*已排队.*播放器返回成功.*2/);
+  assert.match(diagnosticLine({ ...event, stage: 'playerFailed' }, en), /Queued.*Player returned an error/);
+  assert.match(diagnosticLine({ kind: 'failed', receivedAt: 1000, stage: 'filtered', reason: 'delegated' }, zh), /已过滤.*子任务/);
+  assert.match(zh('diagnosticsHint'), /无法确认.*听/);
+  assert.match(en('diagnosticsHint'), /cannot confirm/i);
+});
 
 test('only successful automatic alerts populate the recent card, including every eligible batch member', async (t) => {
   const h = await fixture(t, true);

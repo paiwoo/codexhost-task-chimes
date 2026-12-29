@@ -1,6 +1,6 @@
 import { EVENTS, SCOPES, allows, STYLES, changed, sourceFor } from '../shared/options.mjs';
 import { recentCard } from './recent.mjs';
-import { text } from './labels.mjs';
+import { diagnosticLine, text } from './labels.mjs';
 import { convertWav } from './wav.mjs';
 
 const paths = {
@@ -142,6 +142,8 @@ export function mount(root, api) {
         ${local ? row('hideTitles', 'privacyHint') : `<small>${t('remoteHint')}</small>`}
         <footer><small>${t('previewHint')}</small><button type="button" data-action="reset">${t('reset')}</button></footer>
       </details>
+      ${local ? `<details class="tc-diagnostics"><summary>${t('diagnostics')}<small></small></summary>
+        <small>${t('diagnosticsHint')}</small><div class="tc-trace"></div></details>` : ''}
       </div>
       <aside class="tc-confirm" role="group" hidden><span></span><button type="button" data-action="cancel">${t('cancel')}</button><button type="button" data-action="confirm">${t('confirm')}</button></aside>
       <div class="tc-message" aria-live="polite"></div>
@@ -215,6 +217,13 @@ export function mount(root, api) {
     $('.tc-alert').hidden = !alert;
     $('.tc-alert').textContent = t(alert);
     recent(state.recent ?? [], !local || p.hideTitles);
+    if (local) {
+      const entries = state.diagnostics ?? [];
+      const list = $('.tc-trace');
+      const lines = entries.map((item) => diagnosticLine(item, t)).join('\n');
+      if (list.textContent !== lines) list.textContent = lines;
+      $('.tc-diagnostics summary small').textContent = entries.length ? '' : t('noAlerts');
+    }
     for (const key of EVENTS) {
       const select = $(`[data-source="${key}"]`),
         sw = $(`[data-alert="${key}"]`);

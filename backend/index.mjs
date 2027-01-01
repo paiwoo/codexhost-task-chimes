@@ -8,12 +8,21 @@ import {
   changed,
   loadSettings,
   allows,
+  allowsRemote,
   SCOPES,
   quietNow,
   validSetting,
 } from '../shared/options.mjs';
 import { confirmed, roots } from '../shared/roots.mjs';
-import { Cursor, Views, audible, nativeAgent, eligible, prioritize } from './events.mjs';
+import {
+  Cursor,
+  PeerNotifications,
+  Views,
+  audible,
+  nativeAgent,
+  eligible,
+  prioritize,
+} from './events.mjs';
 import { decodeClip, renderWav } from './audio.mjs';
 import { Recent, entry } from './recent.mjs';
 import { readEvidence } from './evidence.mjs';
@@ -33,6 +42,7 @@ const MAX_EVENTS = 128;
 
 export async function start(ctx, player, interval = 650) {
   const cursor = new Cursor(),
+    peers = new PeerNotifications(),
     views = new Views();
   let recent = new Recent(ctx.windows);
   const conflicts = new Set();
@@ -157,7 +167,11 @@ export async function start(ctx, player, interval = 650) {
     if (stopped || active || mergeTimer || !pending.length) return;
     // During merging or another playback the event may disappear or acquire a parent.
     // Pull the next poll forward rather than racing a second activity read.
-    if (!fresh && (pending.some((n) => n.deferred) || waiting.some((n) => n.checked))) {
+    if (
+      !fresh &&
+      pending.some((n) => !n.remote) &&
+      (pending.some((n) => n.deferred) || waiting.some((n) => n.checked))
+    ) {
       if (timer && connection === 'listening') {
         clearTimeout(timer);
         void check();
@@ -171,14 +185,42 @@ export async function start(ctx, player, interval = 650) {
     const batch = pending.splice(0, prefs.merge ? pending.length : 1);
     void play(prioritize(batch).kind, null, batch);
   }
-  function clearQueue() {
-    for (const item of [...waiting, ...pending]) filtered(item, 'cancelled');
+  function dispatch(before, fresh) {
+    const queued = pending.length > before;
+    while (pending.length > MAX_EVENTS) filtered(pending.shift(), 'capacity');
+    if (pending.length && active?.preview) cancelActive();
+    // Items confirmed inside the first merge window join it without starting a second one.
+    if (!before && queued && prefs.merge && !mergeTimer && (!active || active.preview)) {
+      mergeTimer = setTimeout(() => {
+        mergeTimer = undefined;
+        pump();
+      }, 240);
+    } else pump(fresh);
+  }
+  function onNotification(event) {
+    if (stopped) return;
+    const peer = peers.take(event);
+    if (!peer) return;
+    const now = new Date(),
+      at = now.getTime();
+    const trace = received(peer.kind, at);
+    trace.remote = true;
+    const item = { ...peer, at, trace };
+    if (!keep(item, views.state(at), now)) return;
+    const before = pending.length;
+    Object.assign(trace, { stage: 'queued', queuedAt: at });
+    pending.push(item);
+    dispatch(before, false);
+  }
+  function clearQueue(localOnly = false) {
+    for (const item of waiting) filtered(item, 'cancelled');
     for (const request of checks) request.abort();
     checks.clear();
     waiting = [];
+    pending = pending.filter((n) => (localOnly && n.remote) || filtered(n, 'cancelled'));
+    if (pending.length) return;
     clearTimeout(mergeTimer);
     mergeTimer = undefined;
-    pending = [];
   }
   function observeSessions(snapshot) {
     conflicts.clear();
@@ -231,6 +273,8 @@ export async function start(ctx, player, interval = 650) {
       return filtered(item, 'expired');
     if (item.deferred && snapshot && !stillPresent(item, snapshot)) return filtered(item, 'withdrawn');
     if (!audible(item, prefs, view, now)) return filtered(item, 'muted');
+    if (item.remote && (!allowsRemote(prefs, item.kind) || excluded.has(digest(item.threadId))))
+      return filtered(item, 'restricted');
     if (item.scope) {
       const scope = scopeOf(item.threadId, view, item.checked);
       if (scope !== item.scope || !eligible(item, prefs, view, now))
@@ -268,14 +312,14 @@ export async function start(ctx, player, interval = 650) {
       const now = new Date();
       if (cursor.epoch !== snapshot?.epoch || (lastRead && now.getTime() - lastRead > 30000)) {
         if (cursor.epoch !== snapshot?.epoch) {
-          recent = new Recent(ctx.windows);
+          if (cursor.epoch) recent = new Recent(ctx.windows);
           native.clear();
         }
-        clearQueue();
+        clearQueue(true);
         cursor.epoch = '';
       }
       if (cursor.epoch && snapshot.revision < cursor.revision) {
-        clearQueue();
+        clearQueue(true);
         throw Error('Stale activity revision');
       }
       const added = cursor.read(snapshot, true);
@@ -339,16 +383,7 @@ export async function start(ctx, player, interval = 650) {
       }
       verify(candidates);
       verify(unknownOnly, true);
-      const queued = pending.length > before;
-      while (pending.length > MAX_EVENTS) filtered(pending.shift(), 'capacity');
-      if (pending.length && active?.preview) cancelActive();
-      // Items confirmed inside the first merge window join it without starting a second one.
-      if (!before && queued && prefs.merge && !mergeTimer && (!active || active.preview)) {
-        mergeTimer = setTimeout(() => {
-          mergeTimer = undefined;
-          pump();
-        }, 240);
-      } else pump(true);
+      dispatch(before, true);
     } catch {
       connection = 'retrying';
       errors++;
@@ -459,9 +494,23 @@ export async function start(ctx, player, interval = 650) {
       return status();
     }),
   );
-  if (connection !== 'unavailable' && player.supported) void check();
+  let unsubscribe;
+  if (player.supported) {
+    if (connection !== 'unavailable') void check();
+    try {
+      unsubscribe = ctx.notifications?.subscribe?.(onNotification, { includeRemote: true });
+    } catch {
+      // Optional on older Hosts and when subscription permission is unavailable.
+    }
+  }
   return async () => {
     stopped = true;
+    try {
+      unsubscribe?.();
+    } catch {
+      // Host shutdown may have disconnected the service already.
+    }
+    peers.seen.clear();
     clearTimeout(timer);
     clearQueue();
     replacement = undefined;

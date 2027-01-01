@@ -124,7 +124,10 @@ export function recentCard(panel, t, locale, local) {
       dirty = false;
       return;
     }
-    const visible = (item) => (hidden ? { ...item, title: undefined } : item);
+    const visible = (item) => {
+      if (item.remote) return { ...item, title: undefined, harness: t('remoteTask') };
+      return hidden ? { ...item, title: undefined } : item;
+    };
     const first = visible(top.items[0]);
     rows = [];
     for (const [i, batch] of batches.entries()) {

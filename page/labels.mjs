@@ -126,6 +126,7 @@ export const text = {
     'Custom clip unavailable. Using the current style until you reimport it.',
   ],
   recent: ['最近提醒', 'Latest alert'],
+  remoteTask: ['远程任务', 'Remote task'],
   diagnostics: ['提醒诊断', 'Alert diagnostics'],
   diagnosticsHint: [
     '只在内存中保留最近 12 条自动提醒。播放器返回成功仅表示程序正常结束，无法确认你是否听到声音。',
@@ -183,5 +184,7 @@ export function diagnosticLine(item, t) {
   if (item.reason) steps.push(t(item.reason === 'excluded' ? 'restricted' : item.reason));
   if (item.batchSize > 1) steps.push(t('grouped').replace('{n}', item.batchSize));
   const time = new Date(item.receivedAt).toTimeString().slice(0, 8);
-  return [time, t(item.kind), steps.join(' → ')].join(' · ');
+  return [time, item.remote && t('remoteTask'), t(item.kind), steps.join(' → ')]
+    .filter(Boolean)
+    .join(' · ');
 }

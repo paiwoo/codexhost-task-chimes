@@ -54,6 +54,32 @@ export class Cursor {
   }
 }
 
+// The Host verifies authorization and binds the encoded destinations to the sending Peer.
+// Consume only its live Peer events. Neither the local cursor nor native read state applies.
+export class PeerNotifications {
+  seen = new Set();
+  take(event) {
+    const { sourceHostId, threadId, roomId, key, kind } = event ?? {};
+    if (
+      typeof sourceHostId !== 'string' ||
+      !/^remote-peer:[\w-]{1,64}$/.test(sourceHostId) ||
+      !EVENTS.includes(kind) ||
+      typeof key !== 'string' ||
+      !/^[0-9a-f]{32}$/.test(key) ||
+      typeof threadId !== 'string' ||
+      threadId.length > 1024 ||
+      !/^web-remote:[\w-]+$/.test(threadId) ||
+      (roomId !== undefined && (typeof roomId !== 'string' || !/^remote:[\w-]{8,512}$/.test(roomId)))
+    )
+      return;
+    const id = sourceHostId + ':' + key;
+    if (this.seen.has(id)) return;
+    this.seen.add(id);
+    if (this.seen.size > 2048) this.seen.delete(this.seen.values().next().value);
+    return { remote: true, kind, threadId, roomId };
+  }
+}
+
 // Only thread IDs are kept in RAM. A disconnected view must not silence later alerts.
 export class Views {
   clients = new Map();

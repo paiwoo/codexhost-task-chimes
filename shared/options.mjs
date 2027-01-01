@@ -98,6 +98,11 @@ export function allows(p, scope, kind) {
   );
 }
 
+// Peers have no local hierarchy. Never bypass a local-only list or a fully muted event.
+export function allowsRemote(p, kind) {
+  return !p.listedOnly && SCOPES.some((scope) => allows(p, scope, kind));
+}
+
 export function quietNow(prefs, now) {
   if (!prefs.quiet || prefs.from === prefs.until) return false;
   const clock = [now.getHours(), now.getMinutes()].map((n) => String(n).padStart(2, '0')).join(':');

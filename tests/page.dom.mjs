@@ -30,6 +30,7 @@ async function setup(t, remote = false, initial = { merge: false }) {
     theme,
     language,
     refresh,
+    emit,
     fail = false,
     snapshot = { epoch: 'test', revision: 0, notifications: [] };
   const handlers = {},
@@ -46,6 +47,12 @@ async function setup(t, remote = false, initial = { merge: false }) {
       },
       handle: (method, fn) => (handlers[method] = fn),
       windows: { available: true, showHost: async (route) => routes.push(route) },
+      notifications: {
+        subscribe(fn) {
+          emit = fn;
+          return () => { emit = undefined; };
+        },
+      },
       activity: { read: async () => snapshot },
     },
     {
@@ -112,6 +119,7 @@ async function setup(t, remote = false, initial = { merge: false }) {
     theme,
     language,
     refresh,
+    emit,
     dom,
     get prefs() {
       return prefs;
@@ -180,6 +188,28 @@ test('desktop shell displays safe titles, resolves only the right alert and keep
   assert.equal($('h1').textContent, 'Task Chimes');
   assert.equal($('.tc-other').open, true);
   assert.equal($('.tc-recent strong').textContent, 'Completed');
+});
+test('Peer alerts show only the localized source and event, even with titles hidden', async (t) => {
+  const h = await setup(t, false, { main: true, merge: false, hideTitles: true });
+  const sourceHostId = 'remote-peer:example';
+  const target = Buffer.from(JSON.stringify([sourceHostId, 'sample'])).toString('base64url');
+  const threadId = 'web-remote:' + target;
+  h.emit({ sourceHostId, threadId, key: 'a'.repeat(32), kind: 'question' });
+  await until(() => h.plays.length === 1);
+  h.plays[0](true);
+  await until(() => h.handlers.status().recent.length);
+  h.refresh();
+  await until(() => !h.$('.tc-recent').hidden);
+  assert.equal(h.$('.tc-recent strong').textContent, '等待回答');
+  assert.equal(h.$('.tc-source').textContent, '远程任务');
+  assert.ok(!h.root.innerHTML.includes(target));
+  assert.ok(!h.root.innerHTML.includes(sourceHostId));
+  h.language('en-US');
+  assert.equal(h.$('.tc-recent strong').textContent, 'Question asked');
+  assert.equal(h.$('.tc-source').textContent, 'Remote task');
+  h.click('.tc-recent [data-open]');
+  await until(() => h.routes.length);
+  assert.deepEqual(h.routes, ['/?session=' + encodeURIComponent(threadId)]);
 });
 test('remote page never asks for titles or offers host navigation', async (t) => {
   const h = await setup(t, true);

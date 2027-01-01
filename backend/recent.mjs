@@ -18,7 +18,10 @@ export function entry({ kind, threadId }, session, at) {
   };
 }
 
-function route(threadId) {
+function route({ remote, threadId, roomId } = {}) {
+  // Only PeerNotifications supplies remote destinations, never page input.
+  if (remote)
+    return roomId ? '/?room=' + encodeURIComponent(roomId) : '/?session=' + encodeURIComponent(threadId);
   if (
     !threadId ||
     threadId.length > 1024 ||
@@ -54,19 +57,19 @@ export class Recent {
   list(includeTitles) {
     return this.batches.map(({ at, items }) => ({
       at,
-      items: items.map(({ key, kind, threadId, title, harness }) => ({
-        key,
-        kind,
-        harness,
-        ...(includeTitles && title ? { title } : {}),
-        canOpen: this.canOpen && !!route(threadId),
+      items: items.map((item) => ({
+        key: item.key,
+        kind: item.kind,
+        ...(item.remote ? { remote: true } : { harness: item.harness }),
+        ...(includeTitles && item.title ? { title: item.title } : {}),
+        canOpen: this.canOpen && !!route(item),
       })),
     }));
   }
   async open(key) {
     if (!this.canOpen || typeof key !== 'string') return false;
     const item = this.batches.flatMap((batch) => batch.items).find((item) => item.key === key);
-    const target = route(item?.threadId);
+    const target = route(item);
     if (!target) return false;
     await this.windows.showHost(target);
     return true;

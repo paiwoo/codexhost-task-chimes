@@ -27,6 +27,14 @@
 
 本机设置页在会话 ID 与主机摘要匹配时显示标题，找不到标题时只显示事件和时间等可用信息。支持窗口跳转的主机会显示「查看会话」，点击后在运行 CodexHost 的独立桌面窗口里打开。需要共享屏幕时，展开「其他设置」并打开「隐藏会话标题」。远程页面默认隐藏标题和跳转按钮。
 
+## 接收另一台电脑的提醒
+
+此功能依赖尚未发布的 CodexHost #3705。在支持的宿主上，插件通过 `notifications:subscribe` 订阅通知。你还需要在 CodexHost 逐台授权远程设备。旧宿主或未授权的设备不会提供远程提醒，本机提醒照常工作。
+
+授权后，远程任务完成、运行失败、等待审批或等待回答时，本机可以播放提示音。远程和本机提醒共用音量、勿扰时段和合并设置。启用指定列表时，远程提醒全部静音。其他情况下，声音总开关和对应事件必须开启，且至少一个已开启的任务组允许该事件。
+
+远程通知没有会话层级或已读状态。「只提醒主会话」只筛选本机层级，获准的远程子任务也可能响。最近提醒只显示「远程任务」和事件类型。在支持跳转的本机页面上，点「查看会话」优先打开对应房间，否则打开远程会话。插件只在内存中保留去重和跳转需要的标识，不读取远端会话正文或标题。
+
 ## 声音风格
 
 默认使用「清透」，音量 70%。戴耳机时可以试试「柔和」。切换风格时，所有使用内置声音的提醒一起切换。已关闭的提醒和自定义声音保持原样。切换风格不会自动播放，点每行的播放键即可试听。试听中收到任务提醒时，优先播放任务提醒。
@@ -51,11 +59,11 @@
 | 查看当前会话时跳过完成音 | 仅适用于独立桌面端和 CH Web 能识别的、处于前台的当前会话。 |
 | 定时勿扰 | 按主机本地时间静音，可以跨午夜。结束后不补播。手动试听仍可用。 |
 
-新安装默认只提醒主会话。旧版启用本机保护的智能设置按主会话迁移。未启用保护的旧智能设置保留已知子任务失败、审批和提问，以及归属不明的提醒。旧「仅完成」关闭其他三类事件，旧「全部」保留原来的子任务范围，旧「严格一级」保留指定列表。旧模式均不自动开启原生子智能体。快捷按钮取消列表限制但保留链接和各类事件选择。回退旧版前请备份配置，旧版不能理解分组选择。
+新安装默认只提醒本机主会话。另行授权的远程提醒按上面的规则处理。旧版启用本机保护的智能设置按主会话迁移。未启用保护的旧智能设置保留已知子任务失败、审批和提问，以及归属不明的提醒。旧「仅完成」关闭其他三类事件，旧「全部」保留原来的子任务范围，旧「严格一级」保留指定列表。旧模式均不自动开启原生子智能体。快捷按钮取消列表限制但保留链接和各类事件选择。回退旧版前请备份配置，旧版不能理解分组选择。
 
 宿主明确标注的原生子智能体优先归入该类。CodexHost 委派关系用于识别子任务及其下级。新 Codex 会话需有完整会话树和原生读取状态记录，已读和未读都可作为证据。插件只在有新事件且需要区分主会话和未知时临时订阅后台 watchUnread，最多等 5 秒。没有状态不能证明是子智能体，归为未知。其他已识别的引擎依据完整委派树判断，宿主未披露的内部关系仍可能导致误判。0.50.0 活动摘要缺少可靠原生子智能体标记，单独开启该项可能没有声音。树不全、摘要缺失或状态超时可能漏报。设置页的提醒诊断会区分已收到、已过滤、已排队和播放器返回结果，但播放器返回成功不能证明实际听见。已核实的本机普通名单继续可用。原有 native-visibility-v1.json 排除名单始终静音，文件不随包分发。
 
-插件约每 650 毫秒检查一次共享后台的任务摘要。首次启动、主机重启或中断超过 30 秒后，已有通知视为历史。任务完成指一轮成功结束，不一定代表整个项目结束。短时间内连续开新轮次、电脑休眠或 Host 停止时，部分事件可能无法获取。待确认事件最多等待 5 秒，普通播放队列最多保留 128 条且单条等待超过 15 秒会丢弃。
+插件约每 650 毫秒检查一次共享后台的本机任务摘要。首次启动、主机重启或中断超过 30 秒后，已有通知视为历史。任务完成指一轮成功结束，不一定代表整个项目结束。短时间内连续开新轮次、电脑休眠或 Host 停止时，部分事件可能无法获取。待确认事件最多等待 5 秒，普通播放队列最多保留 128 条且单条等待超过 15 秒会丢弃。
 
 宠物和声音读取同一个活动来源，各自决定是否提醒。两者可能有时间差。隐藏宠物或关闭卡片不会关闭声音。退出 Host 后台或停用插件会停止监听。
 
@@ -85,11 +93,15 @@ Clear is the default sound style at 70% volume. Try Soft for headphones. Each st
 
 The latest alert card shows up to five batches of successfully played notifications, including grouped events. Previews never overwrite it and actual alerts take priority. On local pages, matched chat titles can be hidden under Other settings. When supported, Open chat uses the standalone CodexHost window on the host. Remote pages hide titles and navigation. The card and its identifiers live only in backend memory.
 
-New installs alert for main chats only. Choose “Main chats only” to turn off subtasks, native subagents, unidentified tasks and the list restriction in one click. Expand a group to select its events. Global event switches override all groups. Use More filters for unclassified events or to restrict main chats to listed local links. Legacy Smart without local protection keeps unknown alerts and child failures and requests. Protected Smart selects main chats. Old Roots only keeps the list, Completions mutes other events and All retains subtasks. Back up settings before downgrading.
+**Remote alerts** require the unreleased CodexHost #3705 feature, the plugin’s `notifications:subscribe` permission and your authorization for each remote device in CodexHost. Older hosts continue to play local alerts. An authorized device can send live completions, failures, approvals and questions. Volume, quiet hours and grouping apply to both sources. A local list restriction silences all remote alerts. Otherwise, sound and the event must be on, and at least one enabled task group must allow that event.
+
+Remote events carry no hierarchy or read state. “Main chats only” filters local tasks, so an authorized remote subtask can still make a sound. The card shows “Remote task” and the event type. On a supported local page, Open chat takes you to the remote room if available, otherwise to the remote chat. The plugin keeps identifiers for deduplication and navigation in memory and reads no remote title or conversation content.
+
+New installs alert for local main chats only unless you authorize remote alerts. Choose “Main chats only” to turn off local subtasks, native subagents, unidentified tasks and the list restriction in one click. Expand a group to select its events. Global event switches override all groups. Use More filters for unclassified events or to restrict main chats to listed local links. Legacy Smart without local protection keeps unknown alerts and child failures and requests. Protected Smart selects main chats. Old Roots only keeps the list, Completions mutes other events and All retains subtasks. Back up settings before downgrading.
 
 Explicit native labels take priority over delegation links. Host 0.50.0 may omit native labels. A missing record does not establish a native subagent. When necessary, new Codex chats require a complete tree and a backend read-state record (temporary watchUnread, up to 5 seconds). Known local exclusions stay muted. Other engines rely on the Host delegation tree. Missing or late metadata may lead to missed or misclassified alerts. The settings page includes an in-memory alert diagnostic that separates receipt, filtering, queueing and player return status. A successful player return cannot confirm that the sound was heard. Quiet hours follow the host clock. Manual previews still work when paused or in quiet hours.
 
-The backend polls the bounded activity snapshot approximately every 650 ms. Very fast transitions, restarts, sleep and disconnections can skip events. It reads no conversation content, makes no outbound network requests and keeps automatically observed task identifiers in memory. Explicitly confirmed local links are stored with preferences. Preferences and imported PCM samples stay on the host. Both players use the same volume-adjusted PCM WAV. On Windows, a fixed PowerShell command reads it from standard input and calls .NET SoundPlayer. On macOS, the plugin writes it to a private temporary directory and runs `/usr/bin/afplay` directly without a shell. It removes the file and directory after playback, cancellation, failure or a 7.5-second playback timeout. Audio is not synchronized to the exact frame of a pet card.
+The backend polls the bounded local activity snapshot approximately every 650 ms. Very fast transitions, restarts, sleep and disconnections can skip events. It reads no conversation content, makes no outbound network requests and keeps automatically observed task identifiers in memory. Explicitly confirmed local links are stored with preferences. Preferences and imported PCM samples stay on the host. Both players use the same volume-adjusted PCM WAV. On Windows, a fixed PowerShell command reads it from standard input and calls .NET SoundPlayer. On macOS, the plugin writes it to a private temporary directory and runs `/usr/bin/afplay` directly without a shell. It removes the file and directory after playback, cancellation, failure or a 7.5-second playback timeout. Audio is not synchronized to the exact frame of a pet card.
 
 ## Build and test
 

@@ -29,7 +29,9 @@
 
 ## 接收另一台电脑的提醒
 
-此功能依赖尚未发布的 CodexHost #3705。在支持的宿主上，插件通过 `notifications:subscribe` 订阅通知。你还需要在 CodexHost 逐台授权远程设备。旧宿主或未授权的设备不会提供远程提醒，本机提醒照常工作。
+在接收提醒的电脑上使用 CodexHost 0.72.0 或更高版本。打开本机 Web 管理页，编辑已验证的远程设备，打开「通知本机插件」并保存。每台设备默认关闭，按需逐台开启。
+
+本版声明了 `notifications:subscribe` 权限。接收端 CodexHost 0.50.0 至 0.71.0 只支持本机提醒。更早的宿主无法安装本版，请保留 Task Chimes 0.6.1 或先升级宿主。
 
 授权后，远程任务完成、运行失败、等待审批或等待回答时，本机可以播放提示音。远程和本机提醒共用音量、勿扰时段和合并设置。启用指定列表时，远程提醒全部静音。其他情况下，声音总开关和对应事件必须开启，且至少一个已开启的任务组允许该事件。
 
@@ -93,7 +95,11 @@ Clear is the default sound style at 70% volume. Try Soft for headphones. Each st
 
 The latest alert card shows up to five batches of successfully played notifications, including grouped events. Previews never overwrite it and actual alerts take priority. On local pages, matched chat titles can be hidden under Other settings. When supported, Open chat uses the standalone CodexHost window on the host. Remote pages hide titles and navigation. The card and its identifiers live only in backend memory.
 
-**Remote alerts** require the unreleased CodexHost #3705 feature, the plugin’s `notifications:subscribe` permission and your authorization for each remote device in CodexHost. Older hosts continue to play local alerts. An authorized device can send live completions, failures, approvals and questions. Volume, quiet hours and grouping apply to both sources. A local list restriction silences all remote alerts. Otherwise, sound and the event must be on, and at least one enabled task group must allow that event.
+**Remote alerts** require CodexHost 0.72.0 or later on the receiving computer. In the local Web interface, edit each verified device, turn on “Notify local plugins” and save. This setting is off by default.
+
+This release declares `notifications:subscribe`. Receiving hosts running CodexHost 0.50.0 through 0.71.0 support local alerts only. On earlier hosts, keep Task Chimes 0.6.1 or upgrade CodexHost before installing this release.
+
+An authorized device can send live completions, failures, approvals and questions. Volume, quiet hours and grouping apply to both sources. A local list restriction silences all remote alerts. Otherwise, sound and the event must be on, and at least one enabled task group must allow that event.
 
 Remote events carry no hierarchy or read state. “Main chats only” filters local tasks, so an authorized remote subtask can still make a sound. The card shows “Remote task” and the event type. On a supported local page, Open chat takes you to the remote room if available, otherwise to the remote chat. The plugin keeps identifiers for deduplication and navigation in memory and reads no remote title or conversation content.
 
